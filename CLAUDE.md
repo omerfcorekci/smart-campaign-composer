@@ -62,7 +62,7 @@ Neither exists yet. Replace this note with the real usage when they do.
 Wrong or outdated documentation counts against the project, so little and correct beats extensive and stale. When a change affects a documented command, file name, rule, or design, update the document in the same commit. Never document something as working before it does.
 
 - `CLAUDE.md`: this file. Keep commands, architecture, and rules in line with the code, and delete rules that no longer apply.
-- `DECISIONS.md`: add an entry when an important decision is made, with the context, the choice, the alternatives, and the reason. Do not reconstruct it at the end.
+- `DECISIONS.md`: add an entry when an important decision is made, with the context, the choice, the alternatives, and the reason. Do not reconstruct it at the end. The reasons come from the user, often as rough notes in Turkish: translate them and polish the wording, but keep the meaning and do not add reasons they did not give. If a reason is missing, ask for it.
 - `README.md`: setup steps, a short architecture summary, and a limitations section. List unfinished and deliberately excluded items openly, and never remove that section. If the real Claude API was tried, say so and link the evidence.
 - `docs/TASK.md`: the brief as given. Do not edit it to match the implementation.
 
