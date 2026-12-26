@@ -43,8 +43,8 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 ## Technology
 
-- Fixed by the brief: Vue.js frontend, Go or PHP backend, Claude API.
-- **Not decided yet:** Go vs PHP, database, queue, live update transport, libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
+- Decided: Go backend, Claude API.
+- **Not decided yet:** database, queue, live update transport, frontend framework, libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
 - Check the current Claude API documentation before writing or changing LLM integration code. Do not rely on memory for model names, parameters, or features.
 
 ## Entry points to keep working
