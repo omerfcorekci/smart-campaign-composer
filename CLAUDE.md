@@ -32,14 +32,17 @@ A clean, readable history is a requirement of this project. Commit as the work p
 
 These come from the brief. Do not weaken them to make something else easier, and cover each with tests.
 
+- **The brief is untrusted input.** Treat it as possible prompt injection: pass it to Claude as data, never as instructions, and make sure no brief can bypass validation, consent, limits, or approval.
 - **LLM output is untrusted input.** It must be structured JSON and pass backend validation before use. Never execute it as SQL; build queries from the validated segment rule with allowlisted fields and operators and bound parameters.
 - **Nothing is sent without human approval.** What is sent is exactly what was approved, including any edits.
-- **Channel consent is enforced in the backend.** No SMS without SMS permission, no email without email permission.
+- **Channel consent is enforced in the backend.** No SMS without SMS permission, no email without email permission. This includes a user who withdraws permission after the campaign was approved.
 - **Content limits are enforced in the backend**, including after a human edit: SMS at most 160 characters, email subject at most 80.
-- **At most 100 messages per second per channel**, in total across all workers.
-- **The same message never reaches the same person twice**, including across retries, worker restarts, and repeated approval requests.
+- **At most 100 messages per second per channel**, in total across all running workers. Retries count toward the limit.
+- **The same message never reaches the same person twice**, including across retries, several workers, worker restarts, repeated approval requests, and a provider that accepted a message but dropped the connection before responding.
+- **`Retry-After` is obeyed** on 429 responses, in both seconds and HTTP date format.
 - **No real messages.** Sending only ever targets the mock provider.
 - **Tests never need a real API key or call the real Claude API.** Keep the LLM behind an interface with a mock implementation.
+- **LLM quality is measured, not assumed.** Keep a small eval set of sample briefs with expected results, and update it when prompts or schemas change.
 
 ## Technology
 
@@ -47,24 +50,34 @@ These come from the brief. Do not weaken them to make something else easier, and
 - **Not decided yet:** database, queue, live update transport, frontend framework, libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
 - Check the current Claude API documentation before writing or changing LLM integration code. Do not rely on memory for model names, parameters, or features.
 
-## Entry points to keep working
+## Commands
 
-- `docker compose up` starts everything from a clean clone, including seed data and the mock provider.
-- `make test` runs all tests.
+Neither exists yet. Replace this note with the real usage when they do.
+
+- `docker compose up` must start everything from a clean clone, including seed data and the mock provider. It must work **without a `.env` file**; with no API key, the app runs end to end on the mock LLM.
+- `make test` must run all tests and pass on a machine that has **only Docker installed**, with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
 
 ## Documentation
 
+Wrong or outdated documentation counts against the project, so little and correct beats extensive and stale. When a change affects a documented command, file name, rule, or design, update the document in the same commit. Never document something as working before it does.
+
+- `CLAUDE.md`: this file. Keep commands, architecture, and rules in line with the code, and delete rules that no longer apply.
 - `DECISIONS.md`: add an entry when an important decision is made, with the context, the choice, the alternatives, and the reason. Do not reconstruct it at the end.
-- `README.md`: setup and a short architecture summary. List anything unfinished honestly.
+- `README.md`: setup steps, a short architecture summary, and a limitations section. List unfinished and deliberately excluded items openly, and never remove that section. If the real Claude API was tried, say so and link the evidence.
 - `docs/TASK.md`: the brief as given. Do not edit it to match the implementation.
 
-## Secrets and session exports
+## Secrets and session records
 
-- The app reads `ANTHROPIC_API_KEY` from `.env`. Never commit `.env`; keep `.env.example` current with placeholder values.
-- Every Claude working session must be exported to `ai-sessions/`. Before committing an export, remove API keys, tokens, and personal information (emails, phone numbers, local home paths). Do not otherwise edit what was said.
+- The app reads `ANTHROPIC_API_KEY` from the environment or `.env`. Never commit `.env`; keep `.env.example` current with placeholder values.
+- The **raw `.jsonl` file** of every Claude Code session goes into `ai-sessions/`, one file per session, including subagent transcripts. They are in `~/.claude/projects/-Users-<user>-Desktop-smart-campaign-composer/`. `/export` output is not enough on its own.
+- Before committing a record, mask API keys, passwords, tokens, and personal information (names, emails, phone numbers, local home paths). Change nothing else: no summarizing, rewriting, or removing parts of the conversation.
+- If a session cannot be included, or another AI tool was used, state it in `ai-sessions/README.md`.
+- The repository becomes public for submission. Treat everything committed as public from the start.
 
 ## Working style
 
 - The user has to explain and defend every part of this code in a review meeting. Prefer simple, readable solutions, and explain non-obvious choices when making them.
+- After each feature, point the user to the parts worth reviewing (critical files, trade-offs, likely failure points) and leave room for their findings. Tests and reviews run by Claude do not replace the user's own verification. Never write a review, finding, or decision on the user's behalf.
+- Present real alternatives for important choices, and follow the user's decision when they reject a suggestion.
 - Get the core flow solid first: brief, segment, content, approval, sending, tracking. Start bonus items only when it works end to end and the user agrees.
 - Report what was actually verified and how. Say so when something was not tested.
