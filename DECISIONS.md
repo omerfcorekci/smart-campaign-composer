@@ -54,3 +54,15 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Alternatives:** PHP.
 
 **Reason:** Both languages would meet the performance needs. From my research, though, the project has to run several workers concurrently, manage requests to external services, and provide live data streams, and I expected Go's goroutines, channels, and context to make these processes easier for me to manage. I had also never built a project in Go and wanted to gain that experience here.
+
+## 5. `net/http` for the HTTP API
+
+**Date:** 2026-12-27
+
+**Context:** The Go backend needs a router for a small number of endpoints.
+
+**Choice:** The standard library, `net/http`, without a web framework.
+
+**Alternatives:** `chi`, a small router, and `gin`, a larger framework.
+
+**Reason:** It is enough for our current number of endpoints and our needs.
