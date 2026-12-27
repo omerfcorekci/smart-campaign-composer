@@ -1,0 +1,42 @@
+// Command worker sends approved messages to the provider. It has no jobs yet and
+// only reports its health.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/config"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/database"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx); err != nil {
+		slog.Error("worker stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	url, err := config.Require("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	pool, err := database.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	mux := http.NewServeMux()
+	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"database": pool.Ping})
+	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8080"), mux)
+}
