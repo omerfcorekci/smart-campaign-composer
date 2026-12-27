@@ -42,3 +42,15 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Alternatives:** WebSocket, which allows traffic in both directions, and polling, which is simpler but does not suit content that streams to the screen.
 
 **Reason:** We want to send data to users in real time, and it flows mostly from the server to the user, so SSE makes more sense than WebSocket.
+
+## 4. Go for the backend
+
+**Date:** 2026-12-26
+
+**Context:** The brief allows Go or PHP for the backend.
+
+**Choice:** Go.
+
+**Alternatives:** PHP.
+
+**Reason:** Both languages would meet the performance needs. From my research, though, the project has to run several workers concurrently, manage requests to external services, and provide live data streams, and I expected Go's goroutines, channels, and context to make these processes easier for me to manage. I had also never built a project in Go and wanted to gain that experience here.
