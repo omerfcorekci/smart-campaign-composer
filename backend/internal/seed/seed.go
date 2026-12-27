@@ -1,4 +1,4 @@
-// Package seed fills an empty database with fake users.
+// Package seed fills an empty database with fake users and their history.
 package seed
 
 import (
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,6 +14,9 @@ import (
 
 // UserCount is the number of users the seed creates.
 const UserCount = 5000
+
+// historyDays is how far back the cart and purchase history goes.
+const historyDays = 180
 
 var (
 	firstNames = []string{
@@ -75,6 +79,58 @@ func userRows() [][]any {
 		smsConsent := random.Float64() < 0.70
 		emailConsent := random.Float64() < 0.80
 		rows[i] = []any{first, last, email, phone, city, smsConsent, emailConsent}
+	}
+	return rows
+}
+
+// Events gives the users a cart and purchase history that ends at now, or does
+// nothing when the table already has rows.
+func Events(ctx context.Context, pool *pgxpool.Pool, now time.Time) (created int64, err error) {
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM user_events)").Scan(&exists); err != nil {
+			return fmt.Errorf("check existing events: %w", err)
+		}
+		if exists {
+			return nil
+		}
+		rows, err := tx.Query(ctx, "SELECT id FROM users ORDER BY id")
+		if err != nil {
+			return fmt.Errorf("list users: %w", err)
+		}
+		userIDs, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("list users: %w", err)
+		}
+		created, err = tx.CopyFrom(ctx,
+			pgx.Identifier{"user_events"},
+			[]string{"user_id", "type", "amount", "occurred_at"},
+			pgx.CopyFromRows(eventRows(userIDs, now)),
+		)
+		if err != nil {
+			return fmt.Errorf("insert events: %w", err)
+		}
+		return nil
+	})
+	return created, err
+}
+
+// eventRows gives each user up to six cart additions. About half of them end
+// in a purchase within two days.
+func eventRows(userIDs []int64, now time.Time) [][]any {
+	random := rand.New(rand.NewPCG(2, 2))
+	var rows [][]any
+	for _, userID := range userIDs {
+		for range random.IntN(7) {
+			addedAt := now.Add(-time.Duration(random.Int64N(int64(historyDays * 24 * time.Hour))))
+			rows = append(rows, []any{userID, "cart_add", nil, addedAt})
+
+			boughtAt := addedAt.Add(time.Duration(random.Int64N(int64(48 * time.Hour))))
+			if random.IntN(2) == 0 && boughtAt.Before(now) {
+				amount := 50 + random.IntN(4950)
+				rows = append(rows, []any{userID, "purchase", amount, boughtAt})
+			}
+		}
 	}
 	return rows
 }

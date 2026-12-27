@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/config"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/database"
@@ -33,10 +34,14 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
-	created, err := seed.Users(ctx, pool)
+	users, err := seed.Users(ctx, pool)
 	if err != nil {
 		return err
 	}
-	slog.Info("database is ready", "users_created", created)
+	events, err := seed.Events(ctx, pool, time.Now())
+	if err != nil {
+		return err
+	}
+	slog.Info("database is ready", "users_created", users, "events_created", events)
 	return nil
 }

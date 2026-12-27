@@ -12,7 +12,7 @@ You need Docker with Compose, and `make` for the tests. Nothing else has to be i
 docker compose up
 ```
 
-Then open http://localhost:3000. The first start applies the migrations and creates 5,000 fake users.
+Then open http://localhost:3000. The first start applies the migrations and creates 5,000 fake users with 180 days of cart and purchase history.
 
 Run all tests:
 
@@ -40,7 +40,6 @@ The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 Not built yet:
 
 - Turning a brief into an audience, and any use of Claude or a mock LLM
-- Purchase and cart history in the seed data
 - Content generation, editing, and approval
 - Sending: queue, rate limit, retries, consent checks, and duplicate protection
 - The mock provider's send endpoint and its simulated errors, delays, and 429 responses
