@@ -30,3 +30,15 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Trade-off:** We write and test the claiming, locking, and retry code ourselves.
 
 **Reason:** If the campaign approval and the send queue lived in separate services, I would also have to check that their data stays correct. I preferred to keep both in PostgreSQL.
+
+## 3. Server-Sent Events for live updates
+
+**Date:** 2026-12-27
+
+**Context:** The browser shows two live streams: the content Claude generates and the delivery status on the dashboard.
+
+**Choice:** Server-Sent Events (SSE).
+
+**Alternatives:** WebSocket, which allows traffic in both directions, and polling, which is simpler but does not suit content that streams to the screen.
+
+**Reason:** We want to send data to users in real time, and it flows mostly from the server to the user, so SSE makes more sense than WebSocket.
