@@ -66,3 +66,18 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Alternatives:** `chi`, a small router, and `gin`, a larger framework.
 
 **Reason:** It is enough for our current number of endpoints and our needs.
+
+## 6. `pgx` with handwritten SQL
+
+**Date:** 2026-12-27
+
+**Context:** The backend runs both static queries and segment queries that are built from the validated rule at runtime.
+
+**Choice:** `pgx` with handwritten SQL.
+
+**Alternatives:**
+
+- `sqlc`, which generates typed Go code from static SQL.
+- GORM, which puts an ORM between the code and the SQL.
+
+**Reason:** I especially want transaction management and the dynamic segment queries to be clearly visible. I did not think it was right to rule out `sqlc` completely because it does not suit dynamic queries, since we could use it alongside `pgx` for the static ones. For now `pgx` is enough, and it avoids adding a code generation step.
