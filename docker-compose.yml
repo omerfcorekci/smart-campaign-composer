@@ -1,0 +1,77 @@
+# Starts everything with `docker compose up`.
+
+x-backend: &backend
+  build: ./backend
+  image: smart-campaign-composer-backend
+
+x-readiness: &readiness
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      # Local development only: the port is not published.
+      POSTGRES_USER: composer
+      POSTGRES_PASSWORD: composer
+      POSTGRES_DB: composer
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *readiness
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "composer"]
+
+  # Applies migrations, adds the seed data, and exits.
+  migrate:
+    <<: *backend
+    command: migrate
+    environment: &database
+      DATABASE_URL: postgres://composer:composer@postgres:5432/composer?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: api
+    environment: *database
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *readiness
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+
+  worker:
+    <<: *backend
+    command: worker
+    environment: *database
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      provider:
+        condition: service_healthy
+    healthcheck:
+      <<: *readiness
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+
+  # Mock SMS and email provider. Nothing is sent to real people.
+  provider:
+    <<: *backend
+    command: provider
+    healthcheck:
+      <<: *readiness
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
