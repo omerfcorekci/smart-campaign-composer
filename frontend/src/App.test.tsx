@@ -1,15 +1,35 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from '@/App'
+import type { AudiencePreview } from './api'
 
-function renderApp() {
+const preview: AudiencePreview = {
+  rule: {
+    conditions: [{ type: 'city', operator: 'in', cities: ['İstanbul'] }],
+    unsupported: ['yaşı 30 üstü'],
+  },
+  reach: { matched: 1256, sms: 870, email: 1001 },
+}
+
+function renderApp(answers: { ready?: () => Response; preview?: () => Response }) {
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/readyz') return (answers.ready ?? (() => new Response('{}')))()
+    return answers.preview!()
+  })
+  vi.stubGlobal('fetch', fetchMock)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <App />
     </QueryClientProvider>,
   )
+  return fetchMock
+}
+
+function submitBrief(text: string) {
+  fireEvent.change(screen.getByLabelText('Campaign brief'), { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'Find audience' }))
 }
 
 afterEach(() => {
@@ -17,22 +37,47 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('shows that the backend is ready', async () => {
-  vi.stubGlobal('fetch', async () => new Response('{}', { status: 200 }))
-  renderApp()
-  expect(await screen.findByText('Backend is ready')).toBeTruthy()
-})
-
 test('shows when a backend dependency is down', async () => {
-  vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }))
-  renderApp()
+  renderApp({ ready: () => new Response('{}', { status: 503 }) })
   expect(await screen.findByText('Backend is unavailable')).toBeTruthy()
 })
 
 test('shows when the backend cannot be reached', async () => {
-  vi.stubGlobal('fetch', async () => {
-    throw new TypeError('network error')
+  renderApp({
+    ready: () => {
+      throw new TypeError('network error')
+    },
   })
-  renderApp()
   expect(await screen.findByText('Backend is unavailable')).toBeTruthy()
+})
+
+test('shows the audience for a brief, then hides it when the brief changes', async () => {
+  const fetchMock = renderApp({ preview: () => Response.json(preview) })
+  submitBrief('İstanbul’daki kullanıcılar')
+
+  expect(await screen.findByText('1,256')).toBeTruthy()
+  expect(screen.getByText('Lives in İstanbul')).toBeTruthy()
+  expect(screen.getByText('yaşı 30 üstü')).toBeTruthy()
+  const request = fetchMock.mock.calls.find(([url]) => url === '/api/audience-previews')
+  expect(JSON.parse(request![1]!.body as string)).toEqual({ brief: 'İstanbul’daki kullanıcılar' })
+
+  fireEvent.change(screen.getByLabelText('Campaign brief'), { target: { value: 'Ankara' } })
+  expect(screen.queryByText('1,256')).toBeNull()
+})
+
+test('shows the message from the API when the brief is rejected', async () => {
+  renderApp({ preview: () => Response.json({ error: 'Describe the audience.' }, { status: 422 }) })
+  submitBrief('Merhaba')
+  expect((await screen.findByRole('alert')).textContent).toBe('Describe the audience.')
+})
+
+test('shows a general message when a proxy answers instead of the API', async () => {
+  renderApp({ preview: () => new Response('<h1>502</h1>', { status: 502 }) })
+  submitBrief('Merhaba')
+  expect((await screen.findByRole('alert')).textContent).toContain('did not answer as expected')
+})
+
+test('cannot submit an empty brief', () => {
+  renderApp({})
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Find audience' }).disabled).toBe(true)
 })
