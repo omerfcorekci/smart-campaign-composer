@@ -46,8 +46,13 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 ## Technology
 
-- Decided: Go backend with `net/http` and `pgx` (handwritten SQL, no ORM or code generation), Claude API, React frontend, PostgreSQL as both database and send queue (the `messages` table, no separate queue service), Server-Sent Events for live updates.
-- **Not decided yet:** the other libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
+- **Backend:** Go with `net/http`, `pgx` (handwritten SQL, no ORM or code generation), and `goose` for migrations.
+- **LLM:** Claude API through the official Anthropic Go SDK. By default the SDK already retries connection errors, 408, 409, 429, and 5xx up to two times and obeys `retry-after`, so take that into account before adding any retry around it.
+- **Database and send queue:** PostgreSQL for both, with no separate queue service. The user wants River as the queue library; this is recorded in `DECISIONS.md` once the reason and design are settled.
+- **Live updates:** Server-Sent Events.
+- **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui, and TanStack Query. No global state management library for now.
+- **Tests:** a real PostgreSQL instead of a mock database, Go's race detector for concurrency tests, and Playwright end-to-end tests for the main user flow. All of them run in Docker.
+- For new choices, propose options with trade-offs and let the user choose. Once decided, record important ones in `DECISIONS.md` and update this section.
 - Check the current Claude API documentation before writing or changing LLM integration code. Do not rely on memory for model names, parameters, or features.
 
 ## Commands
