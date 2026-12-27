@@ -18,6 +18,8 @@ Important technical decisions, with the alternatives considered and the reasons.
 
 **Date:** 2026-12-27
 
+**Update:** [Decision 7](#7-river-as-the-queue-library) replaces the queue code we planned to write ourselves with River. PostgreSQL stays both the database and the queue.
+
 **Context:** Approving a campaign must create the messages to send, and several workers then send them asynchronously. The approval and the queue have to agree with each other.
 
 **Choice:** PostgreSQL is the database, and its `messages` table is also the send queue. There is no separate queue service.
@@ -81,3 +83,22 @@ Important technical decisions, with the alternatives considered and the reasons.
 - GORM, which puts an ORM between the code and the SQL.
 
 **Reason:** I especially want transaction management and the dynamic segment queries to be clearly visible. I did not think it was right to rule out `sqlc` completely because it does not suit dynamic queries, since we could use it alongside `pgx` for the static ones. For now `pgx` is enough, and it avoids adding a code generation step.
+
+## 7. River as the queue library
+
+**Date:** 2026-12-27
+
+**Context:** Decision 2 keeps the queue in PostgreSQL but had us write the claiming, locking, and retry code ourselves. River is a Go job queue that runs on PostgreSQL.
+
+**Choice:** River runs the send jobs. Approval inserts the `messages` rows and their River jobs in one transaction. A job carries only the message ID; the `messages` table holds the content, the delivery status, and the rule of one message per person and channel.
+
+**Alternatives:** Our own queue on the `messages` table, as first planned in decision 2, and Redis with Asynq.
+
+**Trade-offs:** River does not cover everything the brief asks for, so these stay our job:
+
+- The limit of 100 messages per second per channel is our own limiter in PostgreSQL. We found no rate limit in River, and its global concurrency limits are a paid feature.
+- A job left behind by a crashed worker is rescued after one hour by default, so we shorten that time. A rescued job can run twice, so every send attempt uses the same idempotency key.
+- River allows 25 attempts by default; we allow 5. A 429 pauses the whole channel for the `Retry-After` time without using up an attempt.
+- River deletes completed jobs after 24 hours by default, so delivery history is read from `messages`, never from River's tables.
+
+**Reason:** The reason for keeping the queue in PostgreSQL is in decision 2. The reason for River over our own queue is still to be added.

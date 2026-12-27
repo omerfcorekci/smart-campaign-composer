@@ -48,7 +48,7 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 - **Backend:** Go with `net/http`, `pgx` (handwritten SQL, no ORM or code generation), and `goose` for migrations.
 - **LLM:** Claude API through the official Anthropic Go SDK. By default the SDK already retries connection errors, 408, 409, 429, and 5xx up to two times and obeys `retry-after`, so take that into account before adding any retry around it.
-- **Database and send queue:** PostgreSQL for both, with no separate queue service. The user wants River as the queue library; this is recorded in `DECISIONS.md` once the reason and design are settled.
+- **Database and send queue:** PostgreSQL for both, with River as the queue library and no separate queue service. A River job carries only the message ID; content, delivery status, and history live in the `messages` table. The rate limit and duplicate protection are our own code, not River's (see decision 7 in `DECISIONS.md`).
 - **Live updates:** Server-Sent Events.
 - **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui, and TanStack Query. No global state management library for now.
 - **Tests:** a real PostgreSQL instead of a mock database, Go's race detector for concurrency tests, and Playwright end-to-end tests for the main user flow. All of them run in Docker.
