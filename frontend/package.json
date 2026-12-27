@@ -10,7 +10,10 @@
     "check": "tsc && vitest run"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "@tanstack/react-query": "^5.108.11",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
