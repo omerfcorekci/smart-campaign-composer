@@ -57,10 +57,15 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 ## Commands
 
-Neither exists yet. Replace this note with the real usage when they do.
+- `docker compose up` starts everything, with migrations and seed data, on http://localhost:3000. It must keep working from a clean clone and **without a `.env` file**; with no API key, the app must run end to end on the mock LLM.
+- `make test` runs all tests; `make test-backend` and `make test-frontend` run one side. They must pass on a machine that has **only Docker installed** (plus `make`), with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
 
-- `docker compose up` must start everything from a clean clone, including seed data and the mock provider. It must work **without a `.env` file**; with no API key, the app runs end to end on the mock LLM.
-- `make test` must run all tests and pass on a machine that has **only Docker installed**, with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
+## Layout
+
+- `backend/cmd/`: one `main` package per process: `api`, `worker`, `provider` (mock), and `migrate` (migrations and seed, then exits).
+- `backend/internal/`: shared code. Migrations are SQL files in `internal/database/migrations/`.
+- `backend/internal/database/dbtest`: gives a test its own migrated PostgreSQL database. Use it instead of mocking the database.
+- `frontend/src/`: React app. nginx serves it and forwards `/api/x` to `/x` on the API.
 
 ## Documentation
 
