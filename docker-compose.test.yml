@@ -1,0 +1,39 @@
+# Used by `make test`. Needs nothing but Docker, and no API key.
+name: smart-campaign-composer-test
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: composer
+      POSTGRES_PASSWORD: composer
+      POSTGRES_DB: composer
+    # Tests start from an empty database every time.
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "composer"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  backend-test:
+    build:
+      context: ./backend
+      target: source
+    command: ["./test.sh"]
+    environment:
+      TEST_DATABASE_URL: postgres://composer:composer@postgres:5432/composer?sslmode=disable
+    volumes:
+      - go-build-cache:/root/.cache/go-build
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend-test:
+    build:
+      context: ./frontend
+      target: source
+    command: ["npm", "run", "check"]
+
+volumes:
+  go-build-cache:
