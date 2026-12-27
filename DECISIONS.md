@@ -13,3 +13,20 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Alternatives:** Vue 3, which would match both sources, and Svelte.
 
 **Reason:** I have prior experience with React.
+
+## 2. PostgreSQL as both database and send queue
+
+**Date:** 2026-12-27
+
+**Context:** Approving a campaign must create the messages to send, and several workers then send them asynchronously. The approval and the queue have to agree with each other.
+
+**Choice:** PostgreSQL is the database, and its `messages` table is also the send queue. There is no separate queue service.
+
+**Alternatives:**
+
+- Database: MySQL, which would also work, and SQLite, which is weak when the API and the workers write at the same time.
+- Queue: Redis with Asynq or a PostgreSQL job library such as River, which both come with retries built in, and RabbitMQ or Kafka, which are heavy for this volume.
+
+**Trade-off:** We write and test the claiming, locking, and retry code ourselves.
+
+**Reason:** If the campaign approval and the send queue lived in separate services, I would also have to check that their data stays correct. I preferred to keep both in PostgreSQL.
