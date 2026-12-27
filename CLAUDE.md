@@ -46,8 +46,8 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 ## Technology
 
-- Decided: Go backend, Claude API.
-- **Not decided yet:** database, queue, live update transport, frontend framework, libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
+- Decided: Go backend, Claude API, React frontend.
+- **Not decided yet:** database, queue, live update transport, libraries. Propose options with trade-offs and let the user choose. Once decided, record it in `DECISIONS.md` and update this section.
 - Check the current Claude API documentation before writing or changing LLM integration code. Do not rely on memory for model names, parameters, or features.
 
 ## Commands
