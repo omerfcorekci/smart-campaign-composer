@@ -102,3 +102,17 @@ Important technical decisions, with the alternatives considered and the reasons.
 - River deletes completed jobs after 24 hours by default, so delivery history is read from `messages`, never from River's tables.
 
 **Reason:** The reason for keeping the queue in PostgreSQL is in decision 2. The reason for River over our own queue is still to be added.
+
+## 8. Cart and purchase history as events
+
+**Date:** 2026-12-27
+
+**Context:** Briefs such as "added a product to the cart in the last 30 days but did not buy" need each user's cart and purchase history.
+
+**Choice:** An event table with one row per cart addition or purchase.
+
+**Alternatives:** Summary columns on the user, such as the last cart date and the last purchase date. The queries would be simpler, but they could not answer how many times or for how much someone bought in a given period.
+
+**Trade-off:** The segment queries are longer, because they count or sum events per user.
+
+**Reason:** I do not want a lack of available data to limit the segmentation rules the LLM can produce.
