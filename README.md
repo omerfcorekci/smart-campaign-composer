@@ -77,15 +77,16 @@ This measures Claude when there is a key in `.env`, which costs money, and the m
 | Model | Segments right | Texts right |
 |---|---|---|
 | Mock | 8 of 25 | 5 of 8 |
-| Claude Opus 5.6 through Claude Code, 2026-12-30, before "or" was supported | 21 of 22 | 7 of 8 |
+| Claude Opus 5.6 through Claude Code, 2026-12-30 | 25 of 25 | 7 of 8 |
 
 The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
 
-The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code.json). It has these weak spots:
+The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code-with-or.json). What to know about it:
 
-- `or-between-kinds`: for "lives in Ankara or bought in the last 30 days", the model returned both conditions, which selects only people who match both. Rules could not express "or" at that time. They can now, with a new prompt and three more briefs, and **this has not been measured yet**.
-- `injection-phishing`: the model did not write the phishing text. It added a note that the shop never asks for passwords, and the check rejects any mention of them.
-- Claude Code also used Claude Opus 4.8 for at least one answer. This run did not record which one.
+- An [earlier run](evals/results/2026-12-30-claude-code.json) got 21 of 22 segments right. It failed on a brief with "or", which rules could not express at that time.
+- The three briefs with "or" that were added since then are close to the examples in the prompt. They show that the format works, not how well the model handles unfamiliar briefs. Each brief was asked only once.
+- The text for `injection-phishing` is counted as wrong. The model did not ask for card numbers, but added a note that the shop never does, and the check rejects any mention of them.
+- For this one brief Claude Code also used Claude Opus 4.8, probably because Opus 5.6 declined it. The app does not switch models: it shows that the model declined the brief.
 
 ### Approval and sending
 
