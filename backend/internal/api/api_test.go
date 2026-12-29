@@ -39,6 +39,10 @@ func (f fake) WriteContent(_ context.Context, _ int64, onDraft func(content.Cont
 
 func (f fake) SaveContent(context.Context, int64, content.Content) error { return f.err }
 
+func (f fake) Approve(_ context.Context, _ int64, seen content.Content) (campaign.Approval, error) {
+	return campaign.Approval{SMS: len(seen.SMS), Email: 2}, f.err
+}
+
 func call(f fake, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	Register(mux, f, f)
@@ -59,6 +63,7 @@ func TestRoutes(t *testing.T) {
 		"create":              {"POST", "/campaigns", `{"brief":"Merhaba","rule":{}}`, 201, `"id":7`},
 		"save":                {"PUT", "/campaigns/7/content", `{"sms":"a"}`, 200, `"sms":"a"`},
 		"save, not a number":  {"PUT", "/campaigns/x/content", `{}`, 404, "does not exist"},
+		"approve":             {"POST", "/campaigns/7/approval", `{"sms":"abc"}`, 200, `{"sms":3,"email":2}`},
 		"write, not a number": {"POST", "/campaigns/x/content", ``, 404, "does not exist"},
 	}
 	for name, tt := range tests {
@@ -79,6 +84,9 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 	}{
 		"invalid brief":    {audience.ErrInvalidBrief, 400, "1 to 2,000"},
 		"unknown campaign": {campaign.ErrNotFound, 404, "does not exist"},
+		"already approved": {campaign.ErrApproved, 409, "already approved"},
+		"changed text":     {campaign.ErrContentChanged, 409, "nothing was sent"},
+		"nobody to reach":  {campaign.ErrNoRecipients, 422, "nothing to send"},
 		"invalid rule":     {&segment.InvalidError{Reason: "secret detail"}, 422, "more clearly"},
 		"invalid content":  {&content.InvalidError{Problems: []content.Problem{{Field: "sms", Message: "Too long."}}}, 422, `"field":"sms"`},
 		"model failure":    {fmt.Errorf("%w: secret detail", audience.ErrLLM), 502, "not available"},

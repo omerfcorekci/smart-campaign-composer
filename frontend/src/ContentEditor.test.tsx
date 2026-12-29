@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { Content, Rule } from './api'
+import type { Content, Segment } from './api'
 import { ContentEditor } from './ContentEditor'
 
-const rule: Rule = { conditions: [{ type: 'all_users' }], unsupported: [] }
+const segment: Segment = {
+  name: 'main',
+  rule: { conditions: [{ type: 'all_users' }], unsupported: [] },
+  reach: { matched: 20, sms: 12, email: 15 },
+}
 const text: Content = { sms: 'Merhaba {{first_name}}', email_subject: 'Konu', email_body: 'Metin' }
 const campaign = {
   id: 7,
@@ -15,19 +19,20 @@ const campaign = {
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 
 /** Renders the editor. The body of the text stream is written by the test. */
-function renderEditor(answers: { save?: () => Response } = {}) {
+function renderEditor(answers: { save?: () => Response; approve?: () => Response } = {}) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   let signal: AbortSignal | undefined
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/campaigns') return Response.json(campaign, { status: 201 })
     if (init.method === 'PUT') return answers.save!()
+    if (url.endsWith('/approval')) return answers.approve!()
     signal = init.signal!
     return new Response(new ReadableStream({ start: (controller) => void (stream = controller) }))
   })
   vi.stubGlobal('fetch', fetchMock)
   const view = render(
     <QueryClientProvider client={new QueryClient()}>
-      <ContentEditor brief="brief" rule={rule} />
+      <ContentEditor brief="brief" segment={segment} />
     </QueryClientProvider>,
   )
   return {
@@ -66,7 +71,7 @@ test('shows the text while it is written, then lets the marketer edit and save i
   expect(screen.getByText('up to 18 / 160 characters')).toBeTruthy()
 
   fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
-  expect(screen.getByText('Not saved yet')).toBeTruthy()
+  expect(screen.getByText(/Save your changes/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   const [url, init] = editor.fetchMock.mock.calls.at(-1)!
@@ -83,7 +88,7 @@ test('shows the problems of a rejected text and keeps it unsaved', async () => {
   expect(await screen.findByText('Too long.')).toBeTruthy()
   expect(field('SMS').getAttribute('aria-invalid')).toBe('true')
   expect(field('Email subject').getAttribute('aria-invalid')).toBe('false')
-  expect(screen.getByText('Not saved yet')).toBeTruthy()
+  expect(screen.getByText(/Save your changes/)).toBeTruthy()
 })
 
 test('shows why the backend refused an edit', async () => {
@@ -140,4 +145,46 @@ test('stops the model when the editor is closed', async () => {
   await waitFor(() => expect(editor.signal()).toBeDefined())
   editor.unmount()
   expect(editor.signal()!.aborted).toBe(true)
+})
+
+test('approves exactly the saved text and then locks it', async () => {
+  const editor = renderEditor({ approve: () => Response.json({ sms: 12, email: 15 }) })
+  await editor.write()
+  editor.push(sse('done', text))
+  await screen.findByText('Saved')
+  expect(screen.getByRole('region', { name: 'Preview' }).textContent).toContain('Merhaba Zeynep')
+
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
+  expect(confirm).toHaveBeenCalledWith('Send about 12 SMS and 15 emails? This cannot be undone.')
+  expect(editor.fetchMock.mock.calls.some(([url]) => url.endsWith('/approval'))).toBe(false)
+
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
+  expect(await screen.findByText('Approved. 12 SMS and 15 emails are queued.')).toBeTruthy()
+  const [, init] = editor.fetchMock.mock.calls.find(([url]) => url === '/api/campaigns/7/approval')!
+  expect(JSON.parse(init.body as string)).toEqual(text)
+  expect(field('SMS').readOnly).toBe(true)
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('cannot approve an unsaved edit', async () => {
+  const editor = renderEditor()
+  await editor.write()
+  editor.push(sse('done', text))
+  await screen.findByText('Saved')
+  fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve and send' }).disabled).toBe(true)
+})
+
+test('stays editable when the approval is refused', async () => {
+  const editor = renderEditor({ approve: () => Response.json({ error: 'Nothing was sent.' }, { status: 409 }) })
+  await editor.write()
+  editor.push(sse('done', text))
+  await screen.findByText('Saved')
+  vi.stubGlobal('confirm', () => true)
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Nothing was sent.')
+  expect(field('SMS').readOnly).toBe(false)
 })

@@ -21,11 +21,12 @@ type Audiences interface {
 	Preview(ctx context.Context, brief string) ([]audience.Segment, error)
 }
 
-// Campaigns creates campaigns and changes their text.
+// Campaigns creates campaigns, changes their text, and approves them.
 type Campaigns interface {
 	Create(ctx context.Context, brief string, rawRule []byte) (campaign.Campaign, error)
 	WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error)
 	SaveContent(ctx context.Context, id int64, text content.Content) error
+	Approve(ctx context.Context, id int64, seen content.Content) (campaign.Approval, error)
 }
 
 // Register adds the API routes to mux.
@@ -34,6 +35,7 @@ func Register(mux *http.ServeMux, audiences Audiences, campaigns Campaigns) {
 	mux.HandleFunc("POST /campaigns", createCampaign(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/content", writeContent(campaigns))
 	mux.HandleFunc("PUT /campaigns/{id}/content", saveContent(campaigns))
+	mux.HandleFunc("POST /campaigns/{id}/approval", approveCampaign(campaigns))
 }
 
 func previewAudience(audiences Audiences) http.HandlerFunc {
@@ -118,6 +120,26 @@ func saveContent(campaigns Campaigns) http.HandlerFunc {
 			return
 		}
 		httpserver.WriteJSON(w, http.StatusOK, text)
+	}
+}
+
+// approveCampaign expects the text that the person saw and approved.
+func approveCampaign(campaigns Campaigns) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := campaignID(w, r)
+		if !ok {
+			return
+		}
+		var seen content.Content
+		if !readJSON(w, r, &seen) {
+			return
+		}
+		approval, err := campaigns.Approve(r.Context(), id, seen)
+		if err != nil {
+			respondError(w, r, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, approval)
 	}
 }
 

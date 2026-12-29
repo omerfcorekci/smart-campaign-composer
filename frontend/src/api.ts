@@ -66,6 +66,14 @@ export async function saveContent(id: number, content: Content): Promise<Content
   return response.json()
 }
 
+export type Approval = { sms: number; email: number }
+
+/** Approves exactly this text. The backend refuses if it has stored another one. */
+export async function approveCampaign(id: number, seen: Content): Promise<Approval> {
+  const response = await send('POST', `/api/campaigns/${id}/approval`, seen)
+  return response.json()
+}
+
 /**
  * Lets the model write the text and yields it while it grows. The last event is
  * "done" or "rejected"; anything else ends in an ApiError.

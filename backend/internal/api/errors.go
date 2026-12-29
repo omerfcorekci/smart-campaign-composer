@@ -33,6 +33,12 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 		return http.StatusBadRequest, errorBody{Error: "Write a brief of 1 to 2,000 characters."}
 	case errors.Is(err, campaign.ErrNotFound):
 		return http.StatusNotFound, errorBody{Error: "This campaign does not exist."}
+	case errors.Is(err, campaign.ErrApproved):
+		return http.StatusConflict, errorBody{Error: "This campaign is already approved, so its text cannot change."}
+	case errors.Is(err, campaign.ErrContentChanged):
+		return http.StatusConflict, errorBody{Error: "The stored text is not the one you approved, so nothing was sent. Save your text and approve it again."}
+	case errors.Is(err, campaign.ErrNoRecipients):
+		return http.StatusUnprocessableEntity, errorBody{Error: "Nobody in this audience allows SMS or email, so there is nothing to send."}
 	case errors.As(err, &invalidRule):
 		slog.WarnContext(r.Context(), "segment rule rejected", "reason", invalidRule.Reason)
 		return http.StatusUnprocessableEntity, errorBody{Error: "The brief could not be turned into a valid audience. Describe who should receive the campaign more clearly."}

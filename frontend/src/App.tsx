@@ -87,7 +87,7 @@ export function App() {
         <>
           <AudienceResult segments={audience.data} selected={selected} onSelect={setSelected} />
           {/* Another segment is another campaign, so the editor starts over. */}
-          <ContentEditor key={selected.name} brief={brief} rule={selected.rule} />
+          <ContentEditor key={selected.name} brief={brief} segment={selected} />
         </>
       )}
     </main>

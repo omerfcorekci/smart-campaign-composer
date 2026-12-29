@@ -1,13 +1,15 @@
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { MessagePreview } from './MessagePreview'
 import {
   ApiError,
+  approveCampaign,
   type Campaign,
   type Content,
   type ContentField,
   createCampaign,
   type Problem,
-  type Rule,
+  type Segment,
   saveContent,
   writeContent,
 } from './api'
@@ -26,7 +28,7 @@ const fields: { name: ContentField; label: string }[] = [
   { name: 'email_body', label: 'Email body' },
 ]
 
-export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
+export function ContentEditor({ brief, segment }: { brief: string; segment: Segment }) {
   const [campaign, setCampaign] = useState<Campaign>()
   const [text, setText] = useState(EMPTY)
   const [saved, setSaved] = useState<Content>() // what the backend has stored
@@ -53,7 +55,7 @@ export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
     setProblems([])
     setText(EMPTY)
     try {
-      const target = campaign ?? (await createCampaign(brief, rule))
+      const target = campaign ?? (await createCampaign(brief, segment.rule))
       if (controller.signal.aborted) return
       setCampaign(target)
       for await (const event of writeContent(target.id, controller.signal)) {
@@ -81,12 +83,28 @@ export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
     onError: showError,
   })
 
+  const approve = useMutation({
+    mutationFn: (seen: Content) => approveCampaign(campaign!.id, seen),
+    onMutate: () => {
+      setError(undefined)
+      setProblems([])
+    },
+    onError: showError,
+  })
+
+  function confirmApproval() {
+    const { sms, email } = segment.reach
+    const question = `Send about ${sms} SMS and ${email} emails? This cannot be undone.`
+    if (window.confirm(question)) approve.mutate(text)
+  }
+
   function change(field: ContentField, value: string) {
     setText({ ...text, [field]: value })
     setEdited(true)
   }
 
   const started = writing || text !== EMPTY
+  const busy = writing || save.isPending || approve.isPending
   const isSaved = saved !== undefined && fields.every(({ name }) => saved[name] === text[name])
 
   return (
@@ -96,9 +114,11 @@ export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
           <h2>Messages</h2>
         </CardTitle>
         <CardAction>
-          <Button variant={started ? 'outline' : 'default'} onClick={write} disabled={writing || save.isPending}>
-            {writing ? 'Writing…' : started ? 'Write again' : 'Write messages'}
-          </Button>
+          {!approve.isSuccess && (
+            <Button variant={started ? 'outline' : 'default'} onClick={write} disabled={busy}>
+              {writing ? 'Writing…' : started ? 'Write again' : 'Write messages'}
+            </Button>
+          )}
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -114,7 +134,7 @@ export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
               label={label}
               value={text[name]}
               campaign={campaign}
-              disabled={writing || save.isPending}
+              disabled={busy || approve.isSuccess}
               problems={problems.filter((problem) => problem.field === name)}
               onChange={(value) => change(name, value)}
             />
@@ -126,15 +146,26 @@ export function ContentEditor({ brief, rule }: { brief: string; rule: Rule }) {
           </p>
         )}
 
-        {started && !writing && (
+        {started && !writing && <MessagePreview content={text} />}
+
+        {started && !writing && !approve.isSuccess && (
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={() => save.mutate(text)} disabled={isSaved || save.isPending}>
+            <Button variant="outline" onClick={() => save.mutate(text)} disabled={isSaved || busy}>
               {save.isPending ? 'Saving…' : 'Save changes'}
             </Button>
+            <Button onClick={confirmApproval} disabled={!isSaved || busy}>
+              {approve.isPending ? 'Approving…' : 'Approve and send'}
+            </Button>
             <span role="status" className="text-muted-foreground">
-              {isSaved ? 'Saved' : 'Not saved yet'}
+              {isSaved ? 'Saved' : 'Save your changes before you approve.'}
             </span>
           </div>
+        )}
+
+        {approve.data && (
+          <p role="status" className="font-medium">
+            Approved. {approve.data.sms} SMS and {approve.data.email} emails are queued.
+          </p>
         )}
       </CardContent>
     </Card>
