@@ -48,6 +48,13 @@ func (c *PurchaseTotal) sql(args *arguments) string {
 		c.Period.sql(args), comparisons[c.Operator], args.add(*c.Amount))
 }
 
+func (c *AbandonedCart) sql(args *arguments) string {
+	return fmt.Sprintf(
+		"(SELECT max(e.occurred_at) FILTER (WHERE e.type = 'cart_add') > coalesce(max(e.occurred_at) FILTER (WHERE e.type = 'purchase'), '-infinity')"+
+			" FROM user_events e WHERE e.user_id = u.id%s)",
+		c.Period.sql(args))
+}
+
 func (p Period) sql(args *arguments) string {
 	if p.Period == "all_time" {
 		return ""

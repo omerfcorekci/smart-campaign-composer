@@ -77,6 +77,13 @@ type PurchaseTotal struct {
 	Period
 }
 
+// AbandonedCart selects users who added a product to the cart in the period and
+// have bought nothing since the last time they did.
+type AbandonedCart struct {
+	Type string `json:"type"` // "abandoned_cart"
+	Period
+}
+
 // Period limits a condition to recent events. "all_time" is a separate value,
 // so a missing number of days is an error instead of a wider audience.
 type Period struct {
@@ -151,6 +158,8 @@ func parseCondition(raw json.RawMessage) (Condition, error) {
 		condition = &EventCount{}
 	case "purchase_total":
 		condition = &PurchaseTotal{}
+	case "abandoned_cart":
+		condition = &AbandonedCart{}
 	default:
 		return nil, invalid("unknown type %q", head.Type)
 	}
@@ -203,6 +212,8 @@ func (c *PurchaseTotal) validate([]string) error {
 	}
 	return c.Period.validate()
 }
+
+func (c *AbandonedCart) validate([]string) error { return c.Period.validate() }
 
 func validateThreshold(operator, name string, value *int, limit int) error {
 	if _, ok := comparisons[operator]; !ok {
