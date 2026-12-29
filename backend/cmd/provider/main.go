@@ -19,12 +19,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	mux := http.NewServeMux()
-	httpserver.RegisterHealth(mux, nil)
-	mockprovider.New(mockprovider.Random).Register(mux)
-
-	if err := httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8081"), mux); err != nil {
+	if err := run(ctx); err != nil {
 		slog.Error("provider stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func run(ctx context.Context) error {
+	mux := http.NewServeMux()
+	httpserver.RegisterHealth(mux, nil)
+	mockprovider.New(mockprovider.Random).Register(mux)
+	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8081"), mux)
 }
