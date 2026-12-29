@@ -1,0 +1,51 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
+)
+
+type errorBody struct {
+	Error    string            `json:"error"`
+	Problems []content.Problem `json:"problems,omitempty"`
+}
+
+func respondError(w http.ResponseWriter, r *http.Request, err error) {
+	status, body := describeError(r, err)
+	httpserver.WriteJSON(w, status, body)
+}
+
+// describeError turns err into a message for the marketer. Causes that could
+// contain internal details go to the log only.
+func describeError(r *http.Request, err error) (int, errorBody) {
+	var invalidRule *segment.InvalidError
+	var invalidContent *content.InvalidError
+	switch {
+	case errors.Is(err, audience.ErrInvalidBrief):
+		return http.StatusBadRequest, errorBody{Error: "Write a brief of 1 to 2,000 characters."}
+	case errors.Is(err, campaign.ErrNotFound):
+		return http.StatusNotFound, errorBody{Error: "This campaign does not exist."}
+	case errors.As(err, &invalidRule):
+		slog.WarnContext(r.Context(), "segment rule rejected", "reason", invalidRule.Reason)
+		return http.StatusUnprocessableEntity, errorBody{Error: "The brief could not be turned into a valid audience. Describe who should receive the campaign more clearly."}
+	case errors.As(err, &invalidContent):
+		return http.StatusUnprocessableEntity, errorBody{Error: "The text cannot be saved yet.", Problems: invalidContent.Problems}
+	case errors.Is(err, context.Canceled):
+		// The browser is gone, so nobody reads this answer.
+		return http.StatusServiceUnavailable, errorBody{Error: "The request was cancelled."}
+	case errors.Is(err, audience.ErrLLM):
+		slog.ErrorContext(r.Context(), "language model failed", "path", r.URL.Path, "error", err)
+		return http.StatusBadGateway, errorBody{Error: "The language model is not available. Try again in a moment."}
+	default:
+		slog.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
+		return http.StatusInternalServerError, errorBody{Error: "Something went wrong. Try again in a moment."}
+	}
+}

@@ -5,58 +5,136 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
-	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
 
 const maxBodyBytes = 64 << 10
 
-// AudiencePreviewer proposes an audience for a brief.
-type AudiencePreviewer interface {
+// Audiences proposes audience segments for a brief.
+type Audiences interface {
 	Preview(ctx context.Context, brief string) ([]audience.Segment, error)
 }
 
-// Register adds the API routes to mux.
-func Register(mux *http.ServeMux, audiences AudiencePreviewer) {
-	mux.HandleFunc("POST /audience-previews", previewAudience(audiences))
+// Campaigns creates campaigns and changes their text.
+type Campaigns interface {
+	Create(ctx context.Context, brief string, rawRule []byte) (campaign.Campaign, error)
+	WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error)
+	SaveContent(ctx context.Context, id int64, text content.Content) error
 }
 
-func previewAudience(audiences AudiencePreviewer) http.HandlerFunc {
+// Register adds the API routes to mux.
+func Register(mux *http.ServeMux, audiences Audiences, campaigns Campaigns) {
+	mux.HandleFunc("POST /audience-previews", previewAudience(audiences))
+	mux.HandleFunc("POST /campaigns", createCampaign(campaigns))
+	mux.HandleFunc("POST /campaigns/{id}/content", writeContent(campaigns))
+	mux.HandleFunc("PUT /campaigns/{id}/content", saveContent(campaigns))
+}
+
+func previewAudience(audiences Audiences) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Brief string `json:"brief"`
 		}
-		body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-		if err := json.NewDecoder(body).Decode(&request); err != nil {
-			writeError(w, http.StatusBadRequest, "The request is not valid JSON.")
+		if !readJSON(w, r, &request) {
 			return
 		}
-
 		segments, err := audiences.Preview(r.Context(), request.Brief)
-		var invalidRule *segment.InvalidError
+		if err != nil {
+			respondError(w, r, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, map[string]any{"segments": segments})
+	}
+}
+
+func createCampaign(campaigns Campaigns) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Brief string          `json:"brief"`
+			Rule  json.RawMessage `json:"rule"`
+		}
+		if !readJSON(w, r, &request) {
+			return
+		}
+		created, err := campaigns.Create(r.Context(), request.Brief, request.Rule)
+		if err != nil {
+			respondError(w, r, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusCreated, created)
+	}
+}
+
+// writeContent streams the text while the model writes it:
+//
+//	draft    the text so far
+//	done     the final text, which is valid and stored
+//	rejected the final text with its problems; nothing is stored
+//	error    the model or the server failed
+func writeContent(campaigns Campaigns) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := campaignID(w, r)
+		if !ok {
+			return
+		}
+		events := eventStream{w: w}
+		text, err := campaigns.WriteContent(r.Context(), id, func(draft content.Content) {
+			events.send("draft", draft)
+		})
+
+		var invalid *content.InvalidError
 		switch {
 		case err == nil:
-			httpserver.WriteJSON(w, http.StatusOK, map[string]any{"segments": segments})
-		case errors.Is(err, audience.ErrInvalidBrief):
-			writeError(w, http.StatusBadRequest, "Write a brief of 1 to 2,000 characters.")
-		case errors.As(err, &invalidRule):
-			// The rule comes from the model, so its details go to the log only.
-			slog.WarnContext(r.Context(), "segment rule rejected", "reason", invalidRule.Reason)
-			writeError(w, http.StatusUnprocessableEntity, "The brief could not be turned into a valid audience. Describe who should receive the campaign more clearly.")
-		case errors.Is(err, audience.ErrLLM):
-			slog.ErrorContext(r.Context(), "audience preview failed", "error", err)
-			writeError(w, http.StatusBadGateway, "The language model is not available. Try again in a moment.")
+			events.send("done", text)
+		case errors.As(err, &invalid):
+			events.send("rejected", map[string]any{"content": text, "problems": invalid.Problems})
+		case !events.started:
+			respondError(w, r, err)
 		default:
-			slog.ErrorContext(r.Context(), "audience preview failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "Something went wrong. Try again in a moment.")
+			_, body := describeError(r, err)
+			events.send("error", body)
 		}
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	httpserver.WriteJSON(w, status, map[string]string{"error": message})
+func saveContent(campaigns Campaigns) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := campaignID(w, r)
+		if !ok {
+			return
+		}
+		var text content.Content
+		if !readJSON(w, r, &text) {
+			return
+		}
+		if err := campaigns.SaveContent(r.Context(), id, text); err != nil {
+			respondError(w, r, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, text)
+	}
+}
+
+func campaignID(w http.ResponseWriter, r *http.Request) (id int64, ok bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		respondError(w, r, campaign.ErrNotFound)
+		return 0, false
+	}
+	return id, true
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := json.NewDecoder(body).Decode(target); err != nil {
+		httpserver.WriteJSON(w, http.StatusBadRequest, errorBody{Error: "The request is not valid JSON."})
+		return false
+	}
+	return true
 }

@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/api"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/config"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/database"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
@@ -40,6 +42,10 @@ func run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"database": pool.Ping})
-	api.Register(mux, audience.NewService(pool, llm.Mock{}))
+
+	client := llm.Mock{ChunkDelay: 15 * time.Millisecond}
+	audiences := audience.NewService(pool, client)
+	api.Register(mux, audiences, campaign.NewService(pool, client, audiences))
+
 	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8080"), mux)
 }
