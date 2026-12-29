@@ -1,4 +1,4 @@
-// Package campaign stores campaigns and writes their text.
+// Package campaign stores campaigns, writes their text, and approves them.
 package campaign
 
 import (
@@ -22,16 +22,17 @@ const maxAttempts = 2
 // ErrNotFound means there is no campaign with the given ID.
 var ErrNotFound = errors.New("campaign not found")
 
-// Service creates campaigns and changes their text.
+// Service creates campaigns, changes their text, and approves them.
 type Service struct {
 	db        *pgxpool.Pool
 	llm       llm.Client
 	audiences *audience.Service
+	queue     Queue
 }
 
 // NewService returns a Service.
-func NewService(db *pgxpool.Pool, client llm.Client, audiences *audience.Service) *Service {
-	return &Service{db: db, llm: client, audiences: audiences}
+func NewService(db *pgxpool.Pool, client llm.Client, audiences *audience.Service, queue Queue) *Service {
+	return &Service{db: db, llm: client, audiences: audiences, queue: queue}
 }
 
 // Campaign is a new campaign and what an editor needs to count characters the
@@ -78,12 +79,16 @@ func (s *Service) Create(ctx context.Context, brief string, rawRule []byte) (Cam
 // The text is returned with a *content.InvalidError, so a person can fix it.
 func (s *Service) WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error) {
 	var brief string
-	err := s.db.QueryRow(ctx, "SELECT brief FROM campaigns WHERE id = $1", id).Scan(&brief)
+	var approved bool
+	err := s.db.QueryRow(ctx, "SELECT brief, approved_at IS NOT NULL FROM campaigns WHERE id = $1", id).Scan(&brief, &approved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return content.Content{}, ErrNotFound
 	}
 	if err != nil {
 		return content.Content{}, fmt.Errorf("read campaign: %w", err)
+	}
+	if approved {
+		return content.Content{}, ErrApproved
 	}
 	longest, err := s.longestValues(ctx)
 	if err != nil {
@@ -152,14 +157,21 @@ func (s *Service) store(ctx context.Context, id int64, text content.Content) err
 	result, err := s.db.Exec(ctx, `
 		UPDATE campaigns
 		SET sms = $2, email_subject = $3, email_body = $4, updated_at = now()
-		WHERE id = $1`, id, text.SMS, text.EmailSubject, text.EmailBody)
+		WHERE id = $1 AND approved_at IS NULL`, id, text.SMS, text.EmailSubject, text.EmailBody)
 	if err != nil {
 		return fmt.Errorf("store content: %w", err)
 	}
-	if result.RowsAffected() == 0 {
-		return ErrNotFound
+	if result.RowsAffected() > 0 {
+		return nil
 	}
-	return nil
+	var exists bool
+	if err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM campaigns WHERE id = $1)", id).Scan(&exists); err != nil {
+		return fmt.Errorf("store content: %w", err)
+	}
+	if exists {
+		return ErrApproved
+	}
+	return ErrNotFound
 }
 
 func (s *Service) longestValues(ctx context.Context) (content.Lengths, error) {

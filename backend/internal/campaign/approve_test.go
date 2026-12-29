@@ -1,0 +1,161 @@
+package campaign_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+)
+
+// readyToApprove returns a campaign for Ankara with stored text. Can allows both
+// channels, Ece only email, Efe none, and Ali lives elsewhere.
+func readyToApprove(t *testing.T) (*campaign.Service, *pgxpool.Pool, int64) {
+	t.Helper()
+	service, pool, id := setup(t, &scriptedLLM{})
+	_, err := pool.Exec(context.Background(), `
+		DELETE FROM users;
+		INSERT INTO users (first_name, last_name, email, phone, city, sms_consent, email_consent)
+		VALUES ('Can', 'Ak', 'can@example.com', '1', 'Ankara',   true,  true),
+		       ('Ece', 'Ak', 'ece@example.com', '2', 'Ankara',   false, true),
+		       ('Efe', 'Ak', 'efe@example.com', '3', 'Ankara',   false, false),
+		       ('Ali', 'Ak', 'ali@example.com', '4', 'İstanbul', true,  true)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SaveContent(context.Background(), id, good); err != nil {
+		t.Fatal(err)
+	}
+	return service, pool, id
+}
+
+func count(t *testing.T, pool *pgxpool.Pool, query string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestApproveQueuesOneMessagePerPersonAndAllowedChannel(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	approval, err := service.Approve(context.Background(), id, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (campaign.Approval{SMS: 1, Email: 2}); approval != want {
+		t.Errorf("approval = %+v, want %+v", approval, want)
+	}
+
+	rows, err := pool.Query(context.Background(), `
+		SELECT m.channel || '|' || m.recipient || '|' || m.subject || '|' || m.body || '|' || j.queue
+		FROM messages m JOIN river_job j ON (j.args->>'message_id')::bigint = m.id
+		ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, line)
+	}
+	want := []string{"email|can@example.com|Konu|Metin|email", "email|ece@example.com|Konu|Metin|email", "sms|1||Merhaba Can|sms"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Errorf("queued %q, want %q", got, want)
+	}
+}
+
+func TestApproveManyTimesAtOnceQueuesOnce(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	want := campaign.Approval{SMS: 1, Email: 2}
+	var group sync.WaitGroup
+	for range 20 {
+		group.Go(func() {
+			approval, err := service.Approve(context.Background(), id, good)
+			if err != nil || approval != want {
+				t.Errorf("approval = %+v, err = %v; want %+v", approval, err, want)
+			}
+		})
+	}
+	group.Wait()
+	messages, jobs := count(t, pool, "SELECT count(*) FROM messages"), count(t, pool, "SELECT count(*) FROM river_job")
+	if messages != 3 || jobs != 3 {
+		t.Errorf("%d messages and %d jobs, want 3 and 3", messages, jobs)
+	}
+}
+
+func TestApproveSendsNothingWhenItFails(t *testing.T) {
+	other := good
+	other.SMS = "Başka metin"
+	tests := map[string]struct {
+		change string // SQL that runs before the approval
+		seen   content.Content
+		want   error
+	}{
+		"another text was shown": {"", other, campaign.ErrContentChanged},
+		"no text yet":            {"UPDATE campaigns SET sms = NULL, email_subject = NULL, email_body = NULL", content.Content{}, campaign.ErrContentChanged},
+		"nobody allows messages": {"UPDATE users SET sms_consent = false, email_consent = false", good, campaign.ErrNoRecipients},
+		"the queue is broken":    {"ALTER TABLE river_job RENAME TO river_job_gone", good, nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			service, pool, id := readyToApprove(t)
+			if _, err := pool.Exec(context.Background(), tt.change); err != nil {
+				t.Fatal(err)
+			}
+			_, err := service.Approve(context.Background(), id, tt.seen)
+			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if n := count(t, pool, "SELECT count(*) FROM messages"); n != 0 {
+				t.Errorf("%d messages, want 0", n)
+			}
+			if n := count(t, pool, "SELECT count(approved_at) FROM campaigns"); n != 0 {
+				t.Error("the campaign is approved")
+			}
+		})
+	}
+}
+
+func TestApproveChecksTheTextAgain(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	text := good
+	text.EmailSubject = "{{first_name}}"
+	if err := service.SaveContent(context.Background(), id, text); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), "UPDATE users SET first_name = repeat('a', 81) WHERE first_name = 'Can'"); err != nil {
+		t.Fatal(err)
+	}
+	var invalid *content.InvalidError
+	if _, err := service.Approve(context.Background(), id, text); !errors.As(err, &invalid) {
+		t.Errorf("err = %v, want a content.InvalidError", err)
+	}
+}
+
+func TestApprovedTextCannotChange(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	if _, err := service.Approve(context.Background(), id, good); err != nil {
+		t.Fatal(err)
+	}
+	other := good
+	other.SMS = "Başka metin"
+	if err := service.SaveContent(context.Background(), id, other); !errors.Is(err, campaign.ErrApproved) {
+		t.Errorf("save: err = %v, want ErrApproved", err)
+	}
+	if _, err := service.WriteContent(context.Background(), id, nil); !errors.Is(err, campaign.ErrApproved) {
+		t.Errorf("write: err = %v, want ErrApproved", err)
+	}
+	if got := stored(t, pool, id); *got != good {
+		t.Errorf("stored %+v, want the approved text", got)
+	}
+}

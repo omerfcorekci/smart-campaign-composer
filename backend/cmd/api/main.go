@@ -10,6 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/api"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
@@ -45,7 +48,12 @@ func run(ctx context.Context) error {
 
 	client := llm.Mock{ChunkDelay: 15 * time.Millisecond}
 	audiences := audience.NewService(pool, client)
-	api.Register(mux, audiences, campaign.NewService(pool, client, audiences))
+	// Without queues this client only adds jobs. The worker runs them.
+	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		return err
+	}
+	api.Register(mux, audiences, campaign.NewService(pool, client, audiences, queue))
 
 	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8080"), mux)
 }

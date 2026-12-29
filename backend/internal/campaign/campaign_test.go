@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
@@ -66,7 +68,11 @@ func setup(t *testing.T, client llm.Client) (*campaign.Service, *pgxpool.Pool, i
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := campaign.NewService(pool, client, audience.NewService(pool, client))
+	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := campaign.NewService(pool, client, audience.NewService(pool, client), queue)
 	created, err := service.Create(ctx, "Ankara'dakilere yaz", []byte(rule))
 	if err != nil {
 		t.Fatal(err)

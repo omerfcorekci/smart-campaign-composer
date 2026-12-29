@@ -70,7 +70,7 @@ func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) 
 		return nil, err
 	}
 
-	cities, err := s.cities(ctx)
+	cities, err := s.Cities(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -111,14 +111,15 @@ func CleanBrief(brief string) (string, error) {
 
 // ParseRule validates a rule that comes back from outside, such as the browser.
 func (s *Service) ParseRule(ctx context.Context, raw []byte) (segment.Rule, error) {
-	cities, err := s.cities(ctx)
+	cities, err := s.Cities(ctx)
 	if err != nil {
 		return segment.Rule{}, err
 	}
 	return segment.Parse(raw, cities)
 }
 
-func (s *Service) cities(ctx context.Context) ([]string, error) {
+// Cities lists the city names that a rule may use.
+func (s *Service) Cities(ctx context.Context) ([]string, error) {
 	rows, err := s.db.Query(ctx, "SELECT DISTINCT city FROM users ORDER BY city")
 	if err != nil {
 		return nil, fmt.Errorf("list cities: %w", err)

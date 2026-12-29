@@ -106,3 +106,12 @@ func TestPartial(t *testing.T) {
 		}
 	}
 }
+
+func TestRender(t *testing.T) {
+	text := Content{SMS: "{{first_name}} {{last_name}}, {{city}}", EmailSubject: "{{first_name}}{{first_name}}", EmailBody: "Metin"}
+	got := text.Render(map[string]string{"first_name": "{{city}}", "last_name": "Ak", "city": "Ankara"})
+	want := Content{SMS: "{{city}} Ak, Ankara", EmailSubject: "{{city}}{{city}}", EmailBody: "Metin"}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

@@ -90,6 +90,17 @@ func (c Content) Validate(longest Lengths) error {
 	return nil
 }
 
+// Render fills in the variables for one person. The text must be valid.
+func (c Content) Render(values map[string]string) Content {
+	fill := func(text string) string {
+		// One pass, so a value that looks like a variable stays as it is.
+		return placeholder.ReplaceAllStringFunc(text, func(match string) string {
+			return values[strings.Trim(match, "{}")]
+		})
+	}
+	return Content{SMS: fill(c.SMS), EmailSubject: fill(c.EmailSubject), EmailBody: fill(c.EmailBody)}
+}
+
 func textProblems(text string, limit int, multiline bool, longest Lengths) []string {
 	if strings.TrimSpace(text) == "" {
 		return []string{"This text is empty."}
