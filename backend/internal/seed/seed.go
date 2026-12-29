@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,13 @@ var (
 		"Ç", "c", "Ğ", "g", "İ", "i", "Ö", "o", "Ş", "s", "Ü", "u",
 	)
 )
+
+// Cities returns the names of all cities in the seed, in alphabetical order.
+func Cities() []string {
+	names := slices.Clone(cities)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
 
 // Users creates the fake users, or does nothing when the table already has
 // rows. The generator has a fixed seed, so every clean start gets the same

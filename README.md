@@ -2,7 +2,7 @@
 
 A marketer writes a campaign brief in natural language. Claude proposes an audience and SMS and email content, a human approves, and the system sends the messages through a queue to a mock provider while a dashboard shows live status.
 
-**Status:** the whole flow works, from the brief to the live delivery status, with a mock language model. The real Claude API is not connected yet. See [Limitations](#limitations).
+**Status:** the whole flow works, from the brief to the live delivery status, with a mock language model. The code for the Claude API is ready and tested against a fake server, but **the real API has not been tried yet**. See [Limitations](#limitations).
 
 ## Setup
 
@@ -13,6 +13,8 @@ docker compose up
 ```
 
 Then open http://localhost:3000. The first start applies the migrations and creates 5,000 fake users with 180 days of cart and purchase history.
+
+Without an API key, a mock stands in for Claude. It only knows a few Turkish keywords, so use the sample brief. To use the Claude API, copy `.env.example` to `.env`, add your key, and start the app again.
 
 Run all tests:
 
@@ -49,6 +51,34 @@ For the chosen segment, the model then writes the SMS and the email. The API str
 - Only the variables `{{first_name}}`, `{{last_name}}`, and `{{city}}`, and no control characters.
 
 If the text breaks a rule, the model gets one chance to correct it. If that fails too, the marketer sees the text with its problems. Only valid text is stored, and an edit goes through the same checks.
+
+### How the model is kept in check
+
+The brief is untrusted, and so is every answer of the model:
+
+- The brief is one field in a JSON object, apart from our instructions, and the instructions say that it is data. This lowers the risk of prompt injection, but it is not what the app relies on.
+- The model has no tools. All it can do is return JSON, which then has to pass the same checks as any other input. No answer can touch consent, limits, or the approval, because the model is not asked about them.
+- An answer counts only when the model finished it. A refused, cut off, or malformed answer is never used.
+- If a check fails, the model gets one chance to correct its answer.
+- The rule lists what it cannot express under "Not included in the rule", and a person sees the audience and the text before anything is sent.
+
+The instructions are in [segment.md](backend/internal/llm/prompts/segment.md) and [content.md](backend/internal/llm/prompts/content.md).
+
+### Measuring the model
+
+[cases.json](backend/internal/eval/cases.json) has 22 briefs with the rules we expect, among them vague ones, ones with criteria that no rule can express, and three prompt injections. For eight of them the text is checked too: limits, the facts that must appear, and invented links, codes, or discounts that must not. Only the first answer counts, without the correction that the app allows.
+
+```bash
+make eval
+```
+
+This measures Claude when there is a key in `.env`, which costs money, and the mock otherwise. The report goes to `evals/out/report.json`.
+
+| Model | Segments right | Texts right |
+|---|---|---|
+| Mock | 8 of 22 | 5 of 8 |
+
+The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
 
 ### Approval and sending
 
@@ -94,8 +124,7 @@ The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 
 Not built yet:
 
-- The real Claude API. The app always uses a mock that looks for a few Turkish keywords and does not understand a brief
-- Measuring how correct the generated rules are
+- A run with the real Claude API, and its eval result
 
 Known limits of what exists:
 

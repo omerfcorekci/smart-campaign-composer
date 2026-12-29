@@ -57,6 +57,7 @@ Do not weaken these rules to make something else easier, and cover each with tes
 
 - `docker compose up` starts everything, with migrations and seed data, on http://localhost:3000. It must keep working from a clean clone and **without a `.env` file**; with no API key, the app must run end to end on the mock LLM.
 - `docker compose up -d --scale worker=4` changes the number of workers. http://localhost:8081/stats shows what the mock provider received.
+- `make eval` measures the language model with the briefs in `backend/internal/eval/cases.json`. With a key in `.env` it calls the Claude API and costs money, so ask the user first. `make eval-local` uses the user's Claude Code login instead and counts toward their plan; ask first as well.
 - `make test` runs all tests; `make test-backend`, `make test-frontend`, and `make test-e2e` run one part. They must pass on a machine that has **only Docker installed** (plus `make`), with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
 
 ## Layout
@@ -70,7 +71,8 @@ Do not weaken these rules to make something else easier, and cover each with tes
 - `backend/internal/delivery`: the send worker, the shared rate limit, and the provider client. Every request to the provider needs its own slot from `Limiter`, and every attempt for a message uses the same idempotency key.
 - `backend/internal/tracking`: delivery counts and metrics, read from the `messages` table only.
 - `backend/internal/mockprovider`: the provider's failures and counters.
-- `backend/internal/llm`: the `Client` interface and its mock. Its output is untrusted.
+- `backend/internal/llm`: the `Client` interface, the Claude client, and the mock. Its output is untrusted. The instructions are in `prompts/`, and the app and the eval build their prompts with the same code. After a change to prompts or schemas, update the eval cases if needed and measure again.
+- `backend/internal/eval`: the eval set and its scoring.
 - `backend/internal/database/migrations/`: SQL migrations.
 - `backend/internal/database/dbtest`: gives a test its own migrated PostgreSQL database. Use it instead of mocking the database.
 - `frontend/src/`: React app. `components/ui/` holds generated shadcn/ui components; add only the ones in use. nginx serves it and forwards `/api/x` to `/x` on the API.

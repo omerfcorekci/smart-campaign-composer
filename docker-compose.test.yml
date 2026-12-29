@@ -1,4 +1,4 @@
-# Used by `make test`. Needs nothing but Docker, and no API key.
+# Used by `make test` and `make eval`. The tests never get an API key.
 name: smart-campaign-composer-test
 
 services:
@@ -34,6 +34,18 @@ services:
       context: ./frontend
       target: source
     command: ["npm", "run", "check"]
+
+  # Not a test: it measures the language model. Only this service sees a key.
+  eval:
+    build:
+      context: ./backend
+      target: source
+    entrypoint: ["go", "run", "./cmd/eval"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+    volumes:
+      - go-build-cache:/root/.cache/go-build
 
 volumes:
   go-build-cache:
