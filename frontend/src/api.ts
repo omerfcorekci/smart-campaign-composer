@@ -1,3 +1,5 @@
+import { readEvents } from './sse'
+
 type Period = { period: 'all_time' } | { period: 'last_days'; days: number }
 type Threshold = 'at_least' | 'at_most'
 
@@ -16,29 +18,100 @@ export type Segment = {
   reach: { matched: number; sms: number; email: number }
 }
 
+/** Text of a campaign. It may contain variables such as {{first_name}}. */
+export type Content = { sms: string; email_subject: string; email_body: string }
+export type ContentField = keyof Content
+
+export type Problem = { field: string; message: string }
+
+export type Campaign = {
+  id: number
+  /** Length of the longest value of each variable. */
+  longest_values: Record<string, number>
+  character_limit: Record<ContentField, number>
+}
+
+export type WriteEvent =
+  | { type: 'draft' | 'done'; content: Content }
+  | { type: 'rejected'; content: Content; problems: Problem[] }
+
+/** An error with a message for the marketer. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly problems: Problem[] = [],
+  ) {
+    super(message)
+  }
+}
+
 export async function fetchReadiness(): Promise<boolean> {
   const response = await fetch('/api/readyz')
   return response.ok
 }
 
 export async function previewAudience(brief: string): Promise<Segment[]> {
-  const response = await fetch('/api/audience-previews', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ brief }),
-  })
-  if (!response.ok) throw new Error(await errorMessage(response))
+  const response = await send('POST', '/api/audience-previews', { brief })
   const body: { segments: Segment[] } = await response.json()
   return body.segments
 }
 
+export async function createCampaign(brief: string, rule: Rule): Promise<Campaign> {
+  const response = await send('POST', '/api/campaigns', { brief, rule })
+  return response.json()
+}
+
+export async function saveContent(id: number, content: Content): Promise<Content> {
+  const response = await send('PUT', `/api/campaigns/${id}/content`, content)
+  return response.json()
+}
+
+/**
+ * Lets the model write the text and yields it while it grows. The last event is
+ * "done" or "rejected"; anything else ends in an ApiError.
+ *
+ * This is a POST read with fetch. EventSource only supports GET, and it would
+ * reconnect by itself and start the model again.
+ */
+export async function* writeContent(id: number, signal: AbortSignal): AsyncGenerator<WriteEvent> {
+  const response = await send('POST', `/api/campaigns/${id}/content`, undefined, signal)
+  for await (const { event, data } of readEvents(response.body!)) {
+    const body = JSON.parse(data)
+    switch (event) {
+      case 'draft':
+        yield { type: 'draft', content: body }
+        break
+      case 'done':
+        yield { type: 'done', content: body }
+        return
+      case 'rejected':
+        yield { type: 'rejected', content: body.content, problems: body.problems }
+        return
+      case 'error':
+        throw new ApiError(body.error)
+    }
+  }
+  throw new ApiError('The connection was lost before the text was finished. Try again.')
+}
+
+async function send(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  })
+  if (!response.ok) throw await readError(response)
+  return response
+}
+
 /** Uses the message from the API, or a general one when a proxy answered. */
-async function errorMessage(response: Response): Promise<string> {
+async function readError(response: Response): Promise<ApiError> {
   try {
     const body = await response.json()
-    if (typeof body.error === 'string') return body.error
+    if (typeof body.error === 'string') return new ApiError(body.error, body.problems)
   } catch {
     // Not JSON.
   }
-  return 'The server did not answer as expected. Try again in a moment.'
+  return new ApiError('The server did not answer as expected. Try again in a moment.')
 }

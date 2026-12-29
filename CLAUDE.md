@@ -64,6 +64,8 @@ Do not weaken these rules to make something else easier, and cover each with tes
 - `backend/internal/api`: HTTP handlers. Errors shown to the user never contain internal details; those go to the log.
 - `backend/internal/audience`: brief to validated rule to number of people.
 - `backend/internal/segment`: the only way from a rule to SQL. A new condition needs its type, validation, SQL, and tests for accepted and rejected input here, and its text in `frontend/src/describeCondition.ts`.
+- `backend/internal/content`: checks for campaign text. Text from the model and from an edit goes through the same `Validate`.
+- `backend/internal/campaign`: stores campaigns, lets the model write the text, and allows one correction.
 - `backend/internal/llm`: the `Client` interface and its mock. Its output is untrusted.
 - `backend/internal/database/migrations/`: SQL migrations.
 - `backend/internal/database/dbtest`: gives a test its own migrated PostgreSQL database. Use it instead of mocking the database.

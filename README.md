@@ -2,7 +2,7 @@
 
 A marketer writes a campaign brief in natural language. Claude proposes an audience and SMS and email content, a human approves, and the system sends the messages through a queue to a mock provider while a dashboard shows live status.
 
-**Status:** a brief can be turned into an audience with a mock language model. Content, approval, and sending are not built yet. See [Limitations](#limitations).
+**Status:** a brief can be turned into an audience and into SMS and email text with a mock language model. Approval and sending are not built yet. See [Limitations](#limitations).
 
 ## Setup
 
@@ -41,6 +41,13 @@ A brief becomes an audience in three steps, all in `api`:
 
 "Added to the cart but did not buy in the last 30 days" leaves out people who bought early in that period and then filled a cart again. The backend derives them from the validated rule as a separate segment, and the marketer picks which segment the campaign is for.
 
+For the chosen segment, the model then writes the SMS and the email. The API streams the text to the browser as Server-Sent Events and checks the finished answer:
+
+- At most 160 characters for the SMS and 80 for the email subject, counted with the longest value of each variable, so a text cannot fit "Can" but break for "Abdulkadir".
+- Only the variables `{{first_name}}`, `{{last_name}}`, and `{{city}}`, and no control characters.
+
+If the text breaks a rule, the model gets one chance to correct it. If that fails too, the marketer sees the text with its problems. Only valid text is stored, and an edit goes through the same checks.
+
 The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 
 ## Limitations
@@ -49,7 +56,7 @@ Not built yet:
 
 - The real Claude API. The app always uses a mock that looks for a few Turkish keywords and does not understand a brief
 - Measuring how correct the generated rules are
-- Content generation, editing, and approval
+- Approval
 - Sending: queue, rate limit, retries, consent checks, and duplicate protection
 - The mock provider's send endpoint and its simulated errors, delays, and 429 responses
 - The live dashboard and metrics
@@ -59,4 +66,5 @@ Known limits of what exists:
 
 - A segment is a flat list of conditions that must all match, so "A or B" across different conditions cannot be expressed.
 - A rule can use the city, the number of cart additions or purchases, carts left without a purchase, and the amount spent, over the last 1 to 365 days or all time.
+- A campaign is stored, but there is no page to open it again after the browser is reloaded.
 - The seed history ends on the day the database is created. If it gets old, `docker compose down -v` followed by `docker compose up` creates it again.

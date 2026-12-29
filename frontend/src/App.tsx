@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { AudienceResult } from './AudienceResult'
+import { ContentEditor } from './ContentEditor'
 import { fetchReadiness, previewAudience, type Segment } from './api'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -83,7 +84,11 @@ export function App() {
         </p>
       )}
       {audience.data && selected && (
-        <AudienceResult segments={audience.data} selected={selected} onSelect={setSelected} />
+        <>
+          <AudienceResult segments={audience.data} selected={selected} onSelect={setSelected} />
+          {/* Another segment is another campaign, so the editor starts over. */}
+          <ContentEditor key={selected.name} brief={brief} rule={selected.rule} />
+        </>
       )}
     </main>
   )
