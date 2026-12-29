@@ -13,6 +13,7 @@ const segment: Segment = {
 const text: Content = { sms: 'Merhaba {{first_name}}', email_subject: 'Konu', email_body: 'Metin' }
 const campaign = {
   id: 7,
+  languages: [{ code: 'tr', people: 20 }],
   longest_values: { first_name: 10 },
   character_limit: { sms: 160, email_subject: 80, email_body: 5000 },
 }
@@ -20,11 +21,13 @@ const campaign = {
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 
 /** Renders the editor. The body of the text stream is written by the test. */
-function renderEditor(answers: { save?: () => Response; approve?: () => Response } = {}) {
+function renderEditor(
+  answers: { save?: () => Response; approve?: () => Response; languages?: { code: string; people: number }[] } = {},
+) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   let signal: AbortSignal | undefined
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
-    if (url === '/api/campaigns') return Response.json(campaign, { status: 201 })
+    if (url === '/api/campaigns') return Response.json({ ...campaign, languages: answers.languages ?? campaign.languages }, { status: 201 })
     if (init.method === 'PUT') return answers.save!()
     if (url.endsWith('/approval')) return answers.approve!()
     signal = init.signal!
@@ -43,7 +46,7 @@ function renderEditor(answers: { save?: () => Response; approve?: () => Response
     write: async (button = 'Write messages') => {
       const before = fetchMock.mock.calls.length
       fireEvent.click(screen.getByRole('button', { name: button }))
-      await waitFor(() => expect(fetchMock.mock.calls.slice(before).some(([url]) => url.endsWith('/content'))).toBe(true))
+      await waitFor(() => expect(fetchMock.mock.calls.slice(before).some(([url]) => url.includes('/texts/'))).toBe(true))
     },
     push: (chunk: string) => stream.enqueue(new TextEncoder().encode(chunk)),
     close: () => stream.close(),
@@ -72,11 +75,11 @@ test('shows the text while it is written, then lets the marketer edit and save i
   expect(screen.getByText('up to 18 / 160 characters')).toBeTruthy()
 
   fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
-  expect(screen.getByText(/Save your changes/)).toBeTruthy()
+  expect(screen.getByText(/Not saved yet/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   const [url, init] = editor.fetchMock.mock.calls.at(-1)!
-  expect(url).toBe('/api/campaigns/7/content')
+  expect(url).toBe('/api/campaigns/7/texts/tr')
   expect(JSON.parse(init.body as string)).toEqual({ ...text, sms: 'Selam' })
 })
 
@@ -89,7 +92,7 @@ test('shows the problems of a rejected text and keeps it unsaved', async () => {
   expect(await screen.findByText('Too long.')).toBeTruthy()
   expect(field('SMS').getAttribute('aria-invalid')).toBe('true')
   expect(field('Email subject').getAttribute('aria-invalid')).toBe('false')
-  expect(screen.getByText(/Save your changes/)).toBeTruthy()
+  expect(screen.getByText(/Not saved yet/)).toBeTruthy()
 })
 
 test('shows why the backend refused an edit', async () => {
@@ -166,7 +169,7 @@ test('approves exactly the saved text, locks it, and follows the delivery', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   expect(await screen.findByText('Approved. 12 SMS and 15 emails are queued.')).toBeTruthy()
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url === '/api/campaigns/7/approval')!
-  expect(JSON.parse(init.body as string)).toEqual({ content: text, send_at: null })
+  expect(JSON.parse(init.body as string)).toEqual({ texts: [{ language: 'tr', ...text }], send_at: null })
   expect(field('SMS').readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
   expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
@@ -214,4 +217,46 @@ test('approves for a later time', async () => {
   expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('emails on Jan 2, 2027')])
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
   expect(JSON.parse(init.body as string).send_at).toBe(new Date(sendAt).toISOString())
+})
+
+test('writes every language, and approves only when all are saved', async () => {
+  FakeEventSource.install()
+  const english: Content = { sms: 'Hello', email_subject: 'Subject', email_body: 'Text' }
+  const languages = [
+    { code: 'tr', people: 18 },
+    { code: 'en', people: 2 },
+  ]
+  const editor = renderEditor({
+    languages,
+    save: () => Response.json({ ...text, sms: 'Selam' }),
+    approve: () => Response.json({ sms: 12, email: 15, send_at: null }),
+  })
+  await editor.write()
+  editor.push(sse('done', text))
+  await waitFor(() => expect(editor.fetchMock.mock.lastCall![0]).toBe('/api/campaigns/7/texts/en'))
+  editor.push(sse('done', english))
+  expect(await screen.findByText('Saved')).toBeTruthy()
+  expect(field('SMS').value).toBe(text.sms)
+  fireEvent.click(screen.getByRole('button', { name: /English/ }))
+  expect(field('SMS').value).toBe('Hello')
+
+  // An edit of the original leaves the translation behind.
+  fireEvent.click(screen.getByRole('button', { name: /Turkish/ }))
+  fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
+  expect(screen.getByText('Not saved yet: Turkish')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve and send' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await screen.findByText('Saved')
+  expect(screen.queryByText(/changed after this one/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /English/ }))
+  expect(screen.getByText(/The Turkish text changed after this one was written/)).toBeTruthy()
+
+  vi.stubGlobal('confirm', () => true)
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
+  await screen.findByText(/^Approved/)
+  const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
+  expect(JSON.parse(init.body as string).texts).toEqual([
+    { language: 'tr', ...text, sms: 'Selam' },
+    { language: 'en', ...english },
+  ])
 })

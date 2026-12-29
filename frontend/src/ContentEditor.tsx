@@ -5,38 +5,46 @@ import {
   approveCampaign,
   type Campaign,
   type Content,
-  type ContentField,
   createCampaign,
   type Problem,
-  type Segment,
   saveContent,
+  type Segment,
+  type Version,
   writeContent,
 } from './api'
 import { Button } from './components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Input } from './components/ui/input'
-import { Label } from './components/ui/label'
-import { Textarea } from './components/ui/textarea'
 import { DeliveryProgress } from './DeliveryProgress'
-import { longestLength } from './longestLength'
 import { MessagePreview } from './MessagePreview'
+import { TextFields } from './TextFields'
 import { formatTime, toInputValue } from './time'
 
 const EMPTY: Content = { sms: '', email_subject: '', email_body: '' }
 
-const fields: { name: ContentField; label: string }[] = [
-  { name: 'sms', label: 'SMS' },
-  { name: 'email_subject', label: 'Email subject' },
-  { name: 'email_body', label: 'Email body' },
-]
+/** One text on the screen, and what the backend knows about it. */
+type Draft = {
+  text: Content
+  saved?: Content
+  edited: boolean
+  problems: Problem[]
+  /** The original at the time this text was written from it. */
+  original?: Content
+}
+
+const languageNames = new Intl.DisplayNames('en', { type: 'language' })
+const number = new Intl.NumberFormat('en')
+
+const keyOf = (version: Version) => version.language
+const versionsOf = (campaign: Campaign): Version[] => campaign.languages.map(({ code }) => ({ language: code }))
+const sameText = (a?: Content, b?: Content) =>
+  a !== undefined && b !== undefined && a.sms === b.sms && a.email_subject === b.email_subject && a.email_body === b.email_body
 
 export function ContentEditor({ brief, segment }: { brief: string; segment: Segment }) {
   const [campaign, setCampaign] = useState<Campaign>()
-  const [text, setText] = useState(EMPTY)
-  const [saved, setSaved] = useState<Content>() // what the backend has stored
-  const [edited, setEdited] = useState(false)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [active, setActive] = useState<Version>()
   const [writing, setWriting] = useState(false)
-  const [problems, setProblems] = useState<Problem[]>([])
   const [error, setError] = useState<string>()
   const [later, setLater] = useState(false)
   const [sendAt, setSendAt] = useState('') // value of the datetime-local input
@@ -45,55 +53,92 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   const running = useRef<AbortController>(undefined)
   useEffect(() => () => running.current?.abort(), [])
 
-  function showError(cause: unknown) {
-    setError(cause instanceof ApiError ? cause.message : 'The server cannot be reached. Try again in a moment.')
-    setProblems(cause instanceof ApiError ? cause.problems : [])
+  const versions = campaign ? versionsOf(campaign) : []
+  const draft = active && drafts[keyOf(active)]
+  const original = versions[0] && drafts[keyOf(versions[0])]
+
+  function update(version: Version, change: Partial<Draft>) {
+    const empty: Draft = { text: EMPTY, edited: false, problems: [] }
+    setDrafts((all) => ({ ...all, [keyOf(version)]: { ...(all[keyOf(version)] ?? empty), ...change } }))
   }
 
-  async function write() {
-    if (edited && !window.confirm('Your edits will be replaced. Write the messages again?')) return
+  function messageOf(cause: unknown): string {
+    return cause instanceof ApiError ? cause.message : 'The server cannot be reached. Try again in a moment.'
+  }
+
+  /** Writes one text. The result is the stored text, or nothing if it was rejected. */
+  async function writeOne(target: Campaign, version: Version, signal: AbortSignal, from?: Content) {
+    let stored: Content | undefined
+    for await (const event of writeContent(target.id, version, signal)) {
+      update(version, { text: event.content })
+      if (event.type === 'done') {
+        stored = event.content
+        update(version, { saved: event.content, original: from })
+      }
+      if (event.type === 'rejected') update(version, { problems: event.problems, original: from })
+    }
+    return stored
+  }
+
+  /** Writes the given text again, or all of them the first time. */
+  async function write(again?: Version) {
+    if (draft?.edited && !window.confirm('Your edits will be replaced. Write this text again?')) return
     const controller = new AbortController()
     running.current = controller
     setWriting(true)
     setError(undefined)
-    setProblems([])
-    setText(EMPTY)
+    let current: Version | undefined
+    let before: Content | undefined
     try {
       const target = campaign ?? (await createCampaign(brief, segment.rule))
       if (controller.signal.aborted) return
       setCampaign(target)
-      for await (const event of writeContent(target.id, controller.signal)) {
-        setText(event.content)
-        if (event.type === 'done') setSaved(event.content)
-        if (event.type === 'rejected') setProblems(event.problems)
+      const all = versionsOf(target)
+      let first = original?.saved
+      for (const version of again ? [again] : all) {
+        current = version
+        before = drafts[keyOf(version)]?.saved
+        setActive(version)
+        update(version, { text: EMPTY, edited: false, problems: [] })
+        const isOriginal = keyOf(version) === keyOf(all[0])
+        const stored = await writeOne(target, version, controller.signal, isOriginal ? undefined : first)
+        if (isOriginal) first = stored
+        // The other languages follow the original, so it has to be right first.
+        if (!stored) break
+        // Reading starts with the original.
+        if (!again && version === all.at(-1)) setActive(all[0])
       }
-      setEdited(false)
     } catch (cause) {
       if (controller.signal.aborted) return
-      showError(cause)
-      setText(saved ?? EMPTY) // Never leave half a text that looks finished.
-      setEdited(false)
+      setError(messageOf(cause))
+      // Never leave half a text that looks finished.
+      if (current) update(current, { text: before ?? EMPTY })
     }
     setWriting(false)
   }
 
   const save = useMutation({
-    mutationFn: (content: Content) => saveContent(campaign!.id, content),
-    onMutate: () => {
+    mutationFn: ({ version, text }: { version: Version; text: Content }) => saveContent(campaign!.id, version, text),
+    onMutate: ({ version }) => {
       setError(undefined)
-      setProblems([])
+      update(version, { problems: [] })
     },
-    onSuccess: setSaved,
-    onError: showError,
+    onSuccess: (saved, { version }) => update(version, { saved }),
+    onError: (cause, { version }) => {
+      setError(messageOf(cause))
+      if (cause instanceof ApiError) update(version, { problems: cause.problems })
+    },
   })
 
   const approve = useMutation({
-    mutationFn: (time: Date | null) => approveCampaign(campaign!.id, text, time),
-    onMutate: () => {
-      setError(undefined)
-      setProblems([])
-    },
-    onError: showError,
+    mutationFn: (time: Date | null) =>
+      approveCampaign(
+        campaign!.id,
+        versions.map((version) => ({ ...version, ...drafts[keyOf(version)].text })),
+        time,
+      ),
+    onMutate: () => setError(undefined),
+    onError: (cause) => setError(messageOf(cause)),
   })
 
   function confirmApproval() {
@@ -105,14 +150,15 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
     if (window.confirm(question)) approve.mutate(time)
   }
 
-  function change(field: ContentField, value: string) {
-    setText({ ...text, [field]: value })
-    setEdited(true)
-  }
-
-  const started = writing || text !== EMPTY
+  const started = writing || (draft !== undefined && !sameText(draft.text, EMPTY))
   const busy = writing || save.isPending || approve.isPending
-  const isSaved = saved !== undefined && fields.every(({ name }) => saved[name] === text[name])
+  const editable = started && !writing && !approve.isSuccess
+  const isSaved = (version: Version) => {
+    const { saved, text } = drafts[keyOf(version)] ?? {}
+    return sameText(saved, text)
+  }
+  const unsaved = versions.filter((version) => !isSaved(version))
+  const outdated = draft?.original !== undefined && original?.saved !== undefined && !sameText(draft.original, original.saved)
 
   return (
     <Card>
@@ -122,7 +168,11 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
         </CardTitle>
         <CardAction>
           {!approve.isSuccess && (
-            <Button variant={started ? 'outline' : 'default'} onClick={write} disabled={busy}>
+            <Button
+              variant={started ? 'outline' : 'default'}
+              onClick={() => write(started ? active : undefined)}
+              disabled={busy}
+            >
               {writing ? 'Writing…' : started ? 'Write again' : 'Write messages'}
             </Button>
           )}
@@ -130,22 +180,45 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
       </CardHeader>
       <CardContent className="space-y-5">
         {!started && !error && (
-          <p className="text-muted-foreground">Write the SMS and the email for this audience, then edit them here.</p>
+          <p className="text-muted-foreground">
+            Write the SMS and the email for this audience, in the language of each person, then edit them here.
+          </p>
         )}
 
-        {started &&
-          fields.map(({ name, label }) => (
-            <TextField
-              key={name}
-              name={name}
-              label={label}
-              value={text[name]}
-              campaign={campaign}
-              disabled={busy || approve.isSuccess}
-              problems={problems.filter((problem) => problem.field === name)}
-              onChange={(value) => change(name, value)}
-            />
-          ))}
+        {started && campaign && versions.length > 1 && (
+          <div role="group" aria-label="Language" className="flex flex-wrap gap-2">
+            {campaign.languages.map(({ code, people }) => (
+              <Button
+                key={code}
+                variant={active?.language === code ? 'secondary' : 'ghost'}
+                aria-pressed={active?.language === code}
+                onClick={() => setActive({ language: code })}
+                disabled={writing}
+              >
+                {languageNames.of(code)}
+                <span className="text-muted-foreground">{number.format(people)}</span>
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {started && campaign && active && draft && (
+          <TextFields
+            campaign={campaign}
+            language={active.language}
+            text={draft.text}
+            problems={draft.problems}
+            readOnly={!editable || busy}
+            onChange={(text) => update(active, { text, edited: true })}
+          />
+        )}
+
+        {editable && outdated && (
+          <p className="text-destructive">
+            The {languageNames.of(versions[0].language)} text changed after this one was written. Write this one again, or
+            check that it still says the same.
+          </p>
+        )}
 
         {error && (
           <p role="alert" className="text-destructive">
@@ -153,9 +226,9 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
           </p>
         )}
 
-        {started && !writing && <MessagePreview content={text} />}
+        {started && !writing && active && draft && <MessagePreview content={draft.text} language={active.language} />}
 
-        {started && !writing && !approve.isSuccess && (
+        {editable && (
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2">
               <input
@@ -179,16 +252,22 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
           </div>
         )}
 
-        {started && !writing && !approve.isSuccess && (
+        {editable && active && draft && (
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="outline" onClick={() => save.mutate(text)} disabled={isSaved || busy}>
+            <Button
+              variant="outline"
+              onClick={() => save.mutate({ version: active, text: draft.text })}
+              disabled={isSaved(active) || busy}
+            >
               {save.isPending ? 'Saving…' : 'Save changes'}
             </Button>
-            <Button onClick={confirmApproval} disabled={!isSaved || busy || (later && sendAt === '')}>
+            <Button onClick={confirmApproval} disabled={unsaved.length > 0 || busy || (later && sendAt === '')}>
               {approve.isPending ? 'Approving…' : later ? 'Approve and schedule' : 'Approve and send'}
             </Button>
             <span role="status" className="text-muted-foreground">
-              {isSaved ? 'Saved' : 'Save your changes before you approve.'}
+              {unsaved.length === 0
+                ? 'Saved'
+                : `Not saved yet: ${unsaved.map(({ language }) => languageNames.of(language)).join(', ')}`}
             </span>
           </div>
         )}
@@ -202,53 +281,5 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
         {approve.data && campaign && <DeliveryProgress campaignId={campaign.id} sendAt={approve.data.send_at} />}
       </CardContent>
     </Card>
-  )
-}
-
-type TextFieldProps = {
-  name: ContentField
-  label: string
-  value: string
-  campaign?: Campaign
-  disabled: boolean
-  problems: Problem[]
-  onChange: (value: string) => void
-}
-
-function TextField({ name, label, value, campaign, disabled, problems, onChange }: TextFieldProps) {
-  const length = campaign ? longestLength(value, campaign.longest_values) : 0
-  const limit = campaign?.character_limit[name] ?? 0
-  const tooLong = campaign !== undefined && length > limit
-  const shared = {
-    id: name,
-    value,
-    // Read-only instead of disabled, so the text stays readable while it grows.
-    readOnly: disabled,
-    'aria-invalid': tooLong || problems.length > 0,
-    'aria-describedby': `${name}-notes`,
-    lang: 'tr',
-  }
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={name}>{label}</Label>
-      {name === 'email_subject' ? (
-        <Input {...shared} onChange={(event) => onChange(event.target.value)} />
-      ) : (
-        <Textarea {...shared} onChange={(event) => onChange(event.target.value)} />
-      )}
-      <div id={`${name}-notes`} className="flex justify-between gap-4 text-xs text-muted-foreground">
-        <ul className="text-destructive">
-          {problems.map((problem) => (
-            <li key={problem.message}>{problem.message}</li>
-          ))}
-        </ul>
-        {campaign && (
-          <span className={tooLong ? 'whitespace-nowrap text-destructive' : 'whitespace-nowrap'}>
-            {value.includes('{{') && 'up to '}
-            {length} / {limit} characters
-          </span>
-        )}
-      </div>
-    </div>
   )
 }

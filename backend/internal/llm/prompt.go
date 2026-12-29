@@ -45,11 +45,13 @@ func NewSegmentPrompt(request SegmentRequest) (Prompt, error) {
 func NewContentPrompt(request ContentRequest) (Prompt, error) {
 	input, err := encodeInput(struct {
 		Brief          string            `json:"brief"`
+		Language       string            `json:"language"`
+		Original       *content.Content  `json:"original,omitempty"`
 		Audience       json.RawMessage   `json:"audience"`
 		LongestValues  content.Lengths   `json:"longest_values"`
 		PreviousAnswer *content.Content  `json:"previous_answer,omitempty"`
 		Problems       []content.Problem `json:"problems,omitempty"`
-	}{request.Brief, request.Rule, request.LongestValues, request.PreviousAnswer, request.Problems})
+	}{request.Brief, request.Language, request.Original, request.Rule, request.LongestValues, request.PreviousAnswer, request.Problems})
 	if err != nil {
 		return Prompt{}, err
 	}

@@ -28,15 +28,19 @@ func readyToApprove(t *testing.T) (*campaign.Service, *pgxpool.Pool, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SaveContent(context.Background(), id, good); err != nil {
+	if err := service.SaveContent(context.Background(), id, turkish, good); err != nil {
 		t.Fatal(err)
 	}
 	return service, pool, id
 }
 
-// now approves text for sending right away.
+// now approves a Turkish text for sending right away.
 func now(text content.Content) campaign.ApprovalRequest {
-	return campaign.ApprovalRequest{Content: text}
+	return campaign.ApprovalRequest{Texts: texts(text)}
+}
+
+func texts(text content.Content) []campaign.Text {
+	return []campaign.Text{{Version: turkish, Content: text}}
 }
 
 func count(t *testing.T, pool *pgxpool.Pool, query string) int {
@@ -108,7 +112,7 @@ func TestApproveSendsNothingWhenItFails(t *testing.T) {
 		want   error
 	}{
 		"another text was shown": {"", other, campaign.ErrContentChanged},
-		"no text yet":            {"UPDATE campaigns SET sms = NULL, email_subject = NULL, email_body = NULL", content.Content{}, campaign.ErrContentChanged},
+		"no text yet":            {"DELETE FROM campaign_texts", good, campaign.ErrContentChanged},
 		"nobody allows messages": {"UPDATE users SET sms_consent = false, email_consent = false", good, campaign.ErrNoRecipients},
 		"the queue is broken":    {"ALTER TABLE river_job RENAME TO river_job_gone", good, nil},
 	}
@@ -136,7 +140,7 @@ func TestApproveChecksTheTextAgain(t *testing.T) {
 	service, pool, id := readyToApprove(t)
 	text := good
 	text.EmailSubject = "{{first_name}}"
-	if err := service.SaveContent(context.Background(), id, text); err != nil {
+	if err := service.SaveContent(context.Background(), id, turkish, text); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(context.Background(), "UPDATE users SET first_name = repeat('a', 81) WHERE first_name = 'Can'"); err != nil {
@@ -155,10 +159,10 @@ func TestApprovedTextCannotChange(t *testing.T) {
 	}
 	other := good
 	other.SMS = "Başka metin"
-	if err := service.SaveContent(context.Background(), id, other); !errors.Is(err, campaign.ErrApproved) {
+	if err := service.SaveContent(context.Background(), id, turkish, other); !errors.Is(err, campaign.ErrApproved) {
 		t.Errorf("save: err = %v, want ErrApproved", err)
 	}
-	if _, err := service.WriteContent(context.Background(), id, nil); !errors.Is(err, campaign.ErrApproved) {
+	if _, err := service.WriteContent(context.Background(), id, turkish, nil); !errors.Is(err, campaign.ErrApproved) {
 		t.Errorf("write: err = %v, want ErrApproved", err)
 	}
 	if got := stored(t, pool, id); *got != good {
@@ -176,7 +180,7 @@ func TestApproveRespectsPermissionsInEveryGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SaveContent(context.Background(), created.ID, good); err != nil {
+	if err := service.SaveContent(context.Background(), created.ID, turkish, good); err != nil {
 		t.Fatal(err)
 	}
 	approval, err := service.Approve(context.Background(), created.ID, now(good))
@@ -191,7 +195,7 @@ func TestApproveRespectsPermissionsInEveryGroup(t *testing.T) {
 func TestApproveForLater(t *testing.T) {
 	service, pool, id := readyToApprove(t)
 	sendAt := time.Now().Add(48 * time.Hour)
-	request := campaign.ApprovalRequest{Content: good, SendAt: &sendAt}
+	request := campaign.ApprovalRequest{Texts: texts(good), SendAt: &sendAt}
 	for range 2 { // repeating it changes nothing
 		approval, err := service.Approve(context.Background(), id, request)
 		if err != nil || approval.SMS != 1 || approval.Email != 2 || approval.SendAt == nil || approval.SendAt.Sub(sendAt).Abs() > time.Millisecond {
@@ -211,7 +215,7 @@ func TestApproveRefusesABadTime(t *testing.T) {
 	service, pool, id := readyToApprove(t)
 	for name, delay := range map[string]time.Duration{"past": -time.Minute, "too far": 91 * 24 * time.Hour} {
 		sendAt := time.Now().Add(delay)
-		if _, err := service.Approve(context.Background(), id, campaign.ApprovalRequest{Content: good, SendAt: &sendAt}); !errors.Is(err, campaign.ErrSendTime) {
+		if _, err := service.Approve(context.Background(), id, campaign.ApprovalRequest{Texts: texts(good), SendAt: &sendAt}); !errors.Is(err, campaign.ErrSendTime) {
 			t.Errorf("%s: err = %v, want ErrSendTime", name, err)
 		}
 	}
@@ -241,5 +245,40 @@ func TestCancelStopsOnlyWhatIsNotSent(t *testing.T) {
 	}
 	if n := count(t, pool, "SELECT count(*) FROM messages WHERE status = 'sent'"); n != 1 {
 		t.Errorf("%d messages are still marked as sent, want 1", n)
+	}
+}
+
+func TestEveryoneGetsTheirOwnLanguage(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "UPDATE users SET language = 'en' WHERE first_name = 'Ece'"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ece reads English, and nobody decided what she should get.
+	var missing *campaign.MissingTextError
+	if _, err := service.Approve(ctx, id, now(good)); !errors.As(err, &missing) || missing.Languages[0] != "en" {
+		t.Fatalf("err = %v, want a MissingTextError for en", err)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM messages"); n != 0 {
+		t.Fatalf("%d messages, want 0", n)
+	}
+
+	hello := content.Content{SMS: "Hello {{first_name}}", EmailSubject: "Subject", EmailBody: "Text"}
+	if err := service.SaveContent(ctx, id, english, hello); err != nil {
+		t.Fatal(err)
+	}
+	// Both texts were stored, but the person saw only one of them.
+	if _, err := service.Approve(ctx, id, now(good)); !errors.Is(err, campaign.ErrContentChanged) {
+		t.Errorf("err = %v, want ErrContentChanged", err)
+	}
+	both := campaign.ApprovalRequest{Texts: []campaign.Text{{Version: english, Content: hello}, {Version: turkish, Content: good}}}
+	if _, err := service.Approve(ctx, id, both); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `
+		SELECT count(*) FROM messages m JOIN users u ON u.id = m.user_id
+		WHERE m.channel = 'email' AND m.subject = CASE u.first_name WHEN 'Ece' THEN 'Subject' ELSE 'Konu' END`); n != 2 {
+		t.Errorf("%d emails are in the right language, want 2", n)
 	}
 }

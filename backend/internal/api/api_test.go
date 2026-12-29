@@ -31,17 +31,19 @@ func (f fake) Create(context.Context, string, []byte) (campaign.Campaign, error)
 	return campaign.Campaign{ID: 7}, f.err
 }
 
-func (f fake) WriteContent(_ context.Context, _ int64, onDraft func(content.Content)) (content.Content, error) {
+func (f fake) WriteContent(_ context.Context, _ int64, _ campaign.Version, onDraft func(content.Content)) (content.Content, error) {
 	for _, draft := range f.drafts {
 		onDraft(draft)
 	}
 	return f.text, f.err
 }
 
-func (f fake) SaveContent(context.Context, int64, content.Content) error { return f.err }
+func (f fake) SaveContent(context.Context, int64, campaign.Version, content.Content) error {
+	return f.err
+}
 
 func (f fake) Approve(_ context.Context, _ int64, request campaign.ApprovalRequest) (campaign.Approval, error) {
-	return campaign.Approval{SMS: len(request.Content.SMS), Email: 2, SendAt: request.SendAt}, f.err
+	return campaign.Approval{SMS: len(request.Texts[0].SMS), Email: 2, SendAt: request.SendAt}, f.err
 }
 
 func (f fake) Cancel(context.Context, int64) (int64, error) { return 4, f.err }
@@ -64,13 +66,13 @@ func TestRoutes(t *testing.T) {
 		"preview, not JSON":   {"POST", "/audience-previews", `brief`, 400, "not valid JSON"},
 		"preview, too large":  {"POST", "/audience-previews", `{"brief":"` + strings.Repeat("a", maxBodyBytes) + `"}`, 400, "not valid JSON"},
 		"create":              {"POST", "/campaigns", `{"brief":"Merhaba","rule":{}}`, 201, `"id":7`},
-		"save":                {"PUT", "/campaigns/7/content", `{"sms":"a"}`, 200, `"sms":"a"`},
-		"save, not a number":  {"PUT", "/campaigns/x/content", `{}`, 404, "does not exist"},
-		"approve":             {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"}}`, 200, `{"sms":3,"email":2,"send_at":null}`},
-		"approve for later":   {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"},"send_at":"2027-01-02T09:00:00+03:00"}`, 200, `"send_at":"2027-01-02T09:00:00+03:00"`},
-		"approve, bad time":   {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"},"send_at":"tomorrow"}`, 400, "not valid JSON"},
+		"save":                {"PUT", "/campaigns/7/texts/tr", `{"sms":"a"}`, 200, `"sms":"a"`},
+		"save, not a number":  {"PUT", "/campaigns/x/texts/tr", `{}`, 404, "does not exist"},
+		"approve":             {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}]}`, 200, `{"sms":3,"email":2,"send_at":null}`},
+		"approve for later":   {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}],"send_at":"2027-01-02T09:00:00+03:00"}`, 200, `"send_at":"2027-01-02T09:00:00+03:00"`},
+		"approve, bad time":   {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}],"send_at":"tomorrow"}`, 400, "not valid JSON"},
 		"cancel":              {"POST", "/campaigns/7/cancellation", ``, 200, `{"canceled":4}`},
-		"write, not a number": {"POST", "/campaigns/x/content", ``, 404, "does not exist"},
+		"write, not a number": {"POST", "/campaigns/x/texts/tr", ``, 404, "does not exist"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -92,6 +94,7 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 		"unknown campaign": {campaign.ErrNotFound, 404, "does not exist"},
 		"already approved": {campaign.ErrApproved, 409, "already approved"},
 		"changed text":     {campaign.ErrContentChanged, 409, "nothing was sent"},
+		"missing language": {&campaign.MissingTextError{Languages: []string{"en"}}, 422, "Write a text for: en."},
 		"bad send time":    {campaign.ErrSendTime, 422, "in the future"},
 		"nothing approved": {campaign.ErrNotApproved, 409, "nothing to cancel"},
 		"nobody to reach":  {campaign.ErrNoRecipients, 422, "nothing to send"},
@@ -103,7 +106,7 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			rec := call(fake{err: tt.err}, "PUT", "/campaigns/7/content", `{}`)
+			rec := call(fake{err: tt.err}, "PUT", "/campaigns/7/texts/tr", `{}`)
 			body := rec.Body.String()
 			if rec.Code != tt.status || !strings.Contains(body, tt.want) || strings.Contains(body, "secret") {
 				t.Errorf("got %d %s, want %d with %q and no internal detail", rec.Code, body, tt.status, tt.want)
@@ -136,7 +139,7 @@ func TestWriteContentEvents(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			rec := call(tt.fake, "POST", "/campaigns/7/content", "")
+			rec := call(tt.fake, "POST", "/campaigns/7/texts/tr", "")
 			if rec.Header().Get("Content-Type") != "text/event-stream" || !rec.Flushed {
 				t.Errorf("content type %q, flushed %v", rec.Header().Get("Content-Type"), rec.Flushed)
 			}
@@ -148,7 +151,7 @@ func TestWriteContentEvents(t *testing.T) {
 }
 
 func TestWriteContentFailsNormallyBeforeTheFirstEvent(t *testing.T) {
-	rec := call(fake{err: campaign.ErrNotFound}, "POST", "/campaigns/7/content", "")
+	rec := call(fake{err: campaign.ErrNotFound}, "POST", "/campaigns/7/texts/tr", "")
 	if rec.Code != 404 || rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("got %d with %s, want a 404 with JSON", rec.Code, rec.Header().Get("Content-Type"))
 	}

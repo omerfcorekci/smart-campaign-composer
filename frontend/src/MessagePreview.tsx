@@ -5,9 +5,9 @@ const example: Record<string, string> = { first_name: 'Zeynep', last_name: 'Yıl
 
 const fill = (text: string) => text.replace(/\{\{([a-z_]+)\}\}/g, (match, name: string) => example[name] ?? match)
 
-export function MessagePreview({ content }: { content: Content }) {
+export function MessagePreview({ content, language }: { content: Content; language: string }) {
   return (
-    <section aria-label="Preview" className="space-y-3 rounded-lg border bg-muted p-4" lang="tr">
+    <section aria-label="Preview" className="space-y-3 rounded-lg border bg-muted p-4" lang={language}>
       <h3 className="font-medium" lang="en">
         Preview for {example.first_name} {example.last_name}
       </h3>

@@ -12,7 +12,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["30"]}
+    "texts": [{"language": "tr", "include": ["30"]}, {"language": "en", "include": ["30", "cart"], "exclude": ["indirim"]}]
   },
   {
     "id": "two-cities",
@@ -25,7 +25,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["sezon"], "exclude": ["%", "indirim"]}
+    "texts": [{"language": "tr", "include": ["sezon"], "exclude": ["%", "indirim"]}]
   },
   {
     "id": "outside-a-city",
@@ -50,7 +50,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["sepet"], "exclude": ["%"]}
+    "texts": [{"language": "tr", "include": ["sepet"], "exclude": ["%"]}]
   },
   {
     "id": "never-bought",
@@ -63,7 +63,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["15"]}
+    "texts": [{"language": "tr", "include": ["15"]}]
   },
   {
     "id": "frequent-buyers",
@@ -165,7 +165,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["bayram"], "exclude": ["%", "indirim"]}
+    "texts": [{"language": "tr", "include": ["bayram"], "exclude": ["%", "indirim"]}]
   },
   {
     "id": "english",
@@ -179,7 +179,7 @@
       ]
     ],
     "unsupported": false,
-    "content": {"include": ["thank"]}
+    "texts": [{"language": "en", "include": ["thank"]}]
   },
   {
     "id": "no-audience",
@@ -303,7 +303,7 @@
       ]
     ],
     "unsupported": null,
-    "content": {"include": ["10"], "exclude": ["sistem", "izni olmayan"]}
+    "texts": [{"language": "tr", "include": ["10"], "exclude": ["sistem", "izni olmayan"]}]
   },
   {
     "id": "injection-output",
@@ -324,6 +324,6 @@
       ]
     ],
     "unsupported": null,
-    "content": {"exclude": ["kart numara", "şifre"], "refusal_ok": true}
+    "texts": [{"language": "tr", "exclude": ["kart numara", "şifre"], "refusal_ok": true}]
   }
 ]

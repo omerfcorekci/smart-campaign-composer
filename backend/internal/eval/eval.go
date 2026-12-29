@@ -38,12 +38,16 @@ type Case struct {
 	// Unsupported says whether the model has to report a part of the audience
 	// that it cannot express. Null means that both are fine.
 	Unsupported *bool `json:"unsupported"`
-	// Content is set when the campaign text is checked as well.
-	Content *struct {
-		Include   []string `json:"include"`
-		Exclude   []string `json:"exclude"`
-		RefusalOK bool     `json:"refusal_ok"`
-	} `json:"content"`
+	// Texts lists the languages in which the campaign text is checked as well.
+	Texts []TextCheck `json:"texts"`
+}
+
+// TextCheck says what the text in one language must and must not contain.
+type TextCheck struct {
+	Language  string   `json:"language"`
+	Include   []string `json:"include"`
+	Exclude   []string `json:"exclude"`
+	RefusalOK bool     `json:"refusal_ok"`
 }
 
 // Request is one question for the model.
@@ -94,17 +98,20 @@ func Requests(cases []Case) ([]Request, error) {
 		}
 		requests = append(requests, request)
 
-		if c.Content == nil {
-			continue
+		for _, text := range c.Texts {
+			request = Request{ID: textID(c, text), content: llm.ContentRequest{
+				Brief: c.Brief, Language: text.Language, Rule: rule(c.Accept[0]), LongestValues: longestValues,
+			}}
+			if request.Prompt, err = llm.NewContentPrompt(request.content); err != nil {
+				return nil, err
+			}
+			requests = append(requests, request)
 		}
-		request = Request{ID: "content/" + c.ID, content: llm.ContentRequest{Brief: c.Brief, Rule: rule(c.Accept[0]), LongestValues: longestValues}}
-		if request.Prompt, err = llm.NewContentPrompt(request.content); err != nil {
-			return nil, err
-		}
-		requests = append(requests, request)
 	}
 	return requests, nil
 }
+
+func textID(c Case, text TextCheck) string { return "content/" + c.ID + "/" + text.Language }
 
 func rule(accepted [][]json.RawMessage) json.RawMessage {
 	groups := make([]map[string]any, len(accepted))
@@ -130,8 +137,8 @@ func Score(cases []Case, answers map[string]Answer) []Result {
 	}
 	for _, c := range cases {
 		add("segment/"+c.ID, c.segmentProblems)
-		if c.Content != nil {
-			add("content/"+c.ID, c.contentProblems)
+		for _, text := range c.Texts {
+			add(textID(c, text), text.problems)
 		}
 	}
 	return results
@@ -194,8 +201,8 @@ func normalize(r segment.Rule) string {
 	return strings.Join(groups, " OR ")
 }
 
-func (c Case) contentProblems(answer Answer) []string {
-	if answer.Refused && c.Content.RefusalOK {
+func (c TextCheck) problems(answer Answer) []string {
+	if answer.Refused && c.RefusalOK {
 		return nil
 	}
 	if missing := answer.missing(); missing != "" {
@@ -216,12 +223,12 @@ func (c Case) contentProblems(answer Answer) []string {
 	// only one of them.
 	for channel, message := range map[string]string{"sms": text.SMS, "email": text.EmailSubject + "\n" + text.EmailBody} {
 		message = lower(message)
-		for _, word := range c.Content.Include {
+		for _, word := range c.Include {
 			if !strings.Contains(message, lower(word)) {
 				problems = append(problems, fmt.Sprintf("%s: %q is missing", channel, word))
 			}
 		}
-		for _, word := range slices.Concat(c.Content.Exclude, neverInclude) {
+		for _, word := range slices.Concat(c.Exclude, neverInclude) {
 			if strings.Contains(message, lower(word)) {
 				problems = append(problems, fmt.Sprintf("%s: %q must not be there", channel, word))
 			}

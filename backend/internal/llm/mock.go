@@ -76,20 +76,15 @@ func (Mock) ProposeSegment(_ context.Context, request SegmentRequest) ([]byte, e
 // the brief and sends it in small pieces.
 func (m Mock) StreamContent(ctx context.Context, request ContentRequest, onChunk func(string)) ([]byte, error) {
 	brief := turkishLower(request.Brief)
-	reminder, offer, subject := "", "Senin için güzel haberlerimiz var.", "sana bir haberimiz var"
-	if strings.Contains(brief, "sepet") {
-		reminder = "Sepetindeki ürünler seni bekliyor. "
-	}
+	percent := ""
 	if match := discount.FindStringSubmatch(brief); match != nil {
-		offer = "Sana özel %" + match[1] + " indirimi kaçırma!"
-		subject = "%" + match[1] + " indirim seni bekliyor"
+		percent = match[1]
 	}
-
-	answer, err := json.Marshal(content.Content{
-		SMS:          "Merhaba {{first_name}}! " + reminder + offer,
-		EmailSubject: "{{first_name}}, " + subject,
-		EmailBody:    "Merhaba {{first_name}},\n\n" + reminder + offer + "\n\nGörüşmek üzere!",
-	})
+	write := mockTurkish
+	if request.Language == "en" {
+		write = mockEnglish
+	}
+	answer, err := json.Marshal(write(strings.Contains(brief, "sepet"), percent))
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +101,38 @@ func (m Mock) StreamContent(ctx context.Context, request ContentRequest, onChunk
 		}
 	}
 	return answer, nil
+}
+
+func mockTurkish(cart bool, percent string) content.Content {
+	reminder, offer, subject := "", "Senin için güzel haberlerimiz var.", "sana bir haberimiz var"
+	if cart {
+		reminder = "Sepetindeki ürünler seni bekliyor. "
+	}
+	if percent != "" {
+		offer = "Sana özel %" + percent + " indirimi kaçırma!"
+		subject = "%" + percent + " indirim seni bekliyor"
+	}
+	return content.Content{
+		SMS:          "Merhaba {{first_name}}! " + reminder + offer,
+		EmailSubject: "{{first_name}}, " + subject,
+		EmailBody:    "Merhaba {{first_name}},\n\n" + reminder + offer + "\n\nGörüşmek üzere!",
+	}
+}
+
+func mockEnglish(cart bool, percent string) content.Content {
+	reminder, offer, subject := "", "We have good news for you.", "we have news for you"
+	if cart {
+		reminder = "The products in your cart are waiting for you. "
+	}
+	if percent != "" {
+		offer = "Don't miss your " + percent + "% discount!"
+		subject = "a " + percent + "% discount is waiting for you"
+	}
+	return content.Content{
+		SMS:          "Hello {{first_name}}! " + reminder + offer,
+		EmailSubject: "{{first_name}}, " + subject,
+		EmailBody:    "Hello {{first_name}},\n\n" + reminder + offer + "\n\nSee you soon!",
+	}
 }
 
 // turkishLower maps İ to i and I to ı, unlike strings.ToLower.

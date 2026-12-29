@@ -44,13 +44,15 @@ func TestMockProposeSegment(t *testing.T) {
 
 func TestMockStreamContent(t *testing.T) {
 	longest := content.Lengths{"first_name": 20, "last_name": 20, "city": 20}
-	for name, brief := range map[string]string{
-		"discount on a cart": "Sepetinde ürün bırakanlara %30 indirim hatırlatması gönder",
-		"nothing recognized": "Merhaba",
+	for name, tt := range map[string]struct{ language, brief, discount, greeting string }{
+		"discount on a cart":          {"tr", "Sepetinde ürün bırakanlara %30 indirim hatırlatması gönder", "%30", "Merhaba"},
+		"nothing recognized":          {"tr", "Merhaba", "", "Merhaba"},
+		"the same in English":         {"en", "Sepetinde ürün bırakanlara %30 indirim hatırlatması gönder", "30%", "Hello"},
+		"nothing recognized, English": {"en", "Merhaba", "", "Hello"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var streamed strings.Builder
-			answer, err := Mock{}.StreamContent(context.Background(), ContentRequest{Brief: brief}, func(chunk string) {
+			answer, err := Mock{}.StreamContent(context.Background(), ContentRequest{Brief: tt.brief, Language: tt.language}, func(chunk string) {
 				streamed.WriteString(chunk)
 			})
 			if err != nil {
@@ -66,8 +68,8 @@ func TestMockStreamContent(t *testing.T) {
 			if err := text.Validate(longest); err != nil {
 				t.Error(err)
 			}
-			if got, want := strings.Contains(text.SMS, "%30"), strings.Contains(brief, "%30"); got != want {
-				t.Errorf("SMS mentions the discount: %v, want %v", got, want)
+			if !strings.Contains(text.SMS, tt.discount) || !strings.HasPrefix(text.SMS, tt.greeting) {
+				t.Errorf("SMS = %q, want %q with %q", text.SMS, tt.greeting, tt.discount)
 			}
 		})
 	}

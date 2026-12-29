@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -20,6 +22,11 @@ import (
 )
 
 const rule = `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]}],"unsupported":[]}`
+
+var (
+	turkish = campaign.Version{Language: "tr"}
+	english = campaign.Version{Language: "en"}
+)
 
 var good = content.Content{SMS: "Merhaba {{first_name}}", EmailSubject: "Konu", EmailBody: "Metin"}
 
@@ -82,15 +89,17 @@ func setup(t *testing.T, client llm.Client) (*campaign.Service, *pgxpool.Pool, i
 
 func stored(t *testing.T, pool *pgxpool.Pool, id int64) *content.Content {
 	t.Helper()
-	var sms, subject, body *string
-	err := pool.QueryRow(context.Background(), "SELECT sms, email_subject, email_body FROM campaigns WHERE id = $1", id).Scan(&sms, &subject, &body)
+	var text content.Content
+	err := pool.QueryRow(context.Background(), `
+		SELECT sms, email_subject, email_body FROM campaign_texts
+		WHERE campaign_id = $1 AND language = 'tr'`, id).Scan(&text.SMS, &text.EmailSubject, &text.EmailBody)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sms == nil {
-		return nil
-	}
-	return &content.Content{SMS: *sms, EmailSubject: *subject, EmailBody: *body}
+	return &text
 }
 
 func TestCreateValidatesTheRuleFromTheBrowser(t *testing.T) {
@@ -118,7 +127,7 @@ func TestWriteContentStoresValidText(t *testing.T) {
 	service, pool, id := setup(t, client)
 
 	var drafts []content.Content
-	text, err := service.WriteContent(context.Background(), id, func(draft content.Content) { drafts = append(drafts, draft) })
+	text, err := service.WriteContent(context.Background(), id, turkish, func(draft content.Content) { drafts = append(drafts, draft) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +146,7 @@ func TestWriteContentAsksForOneCorrection(t *testing.T) {
 	client := &scriptedLLM{answers: []string{encode(t, long), encode(t, good)}}
 	service, pool, id := setup(t, client)
 
-	if _, err := service.WriteContent(context.Background(), id, func(content.Content) {}); err != nil {
+	if _, err := service.WriteContent(context.Background(), id, turkish, func(content.Content) {}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stored(t, pool, id); got == nil || *got != good {
@@ -156,7 +165,7 @@ func TestWriteContentStoresNothingWhenTheCorrectionFails(t *testing.T) {
 	client := &scriptedLLM{answers: []string{encode(t, bad), encode(t, bad)}}
 	service, pool, id := setup(t, client)
 
-	text, err := service.WriteContent(context.Background(), id, func(content.Content) {})
+	text, err := service.WriteContent(context.Background(), id, turkish, func(content.Content) {})
 	var invalid *content.InvalidError
 	if !errors.As(err, &invalid) || text != bad {
 		t.Errorf("text = %+v, err = %v; want the rejected text and a content.InvalidError", text, err)
@@ -179,7 +188,7 @@ func TestWriteContentReportsAnUnusableModel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			service, pool, id := setup(t, tt.client)
-			_, err := service.WriteContent(context.Background(), id, func(content.Content) {})
+			_, err := service.WriteContent(context.Background(), id, turkish, func(content.Content) {})
 			if !errors.Is(err, audience.ErrLLM) {
 				t.Errorf("err = %v, want ErrLLM", err)
 			}
@@ -192,14 +201,14 @@ func TestWriteContentReportsAnUnusableModel(t *testing.T) {
 
 func TestSaveContentChecksAnEdit(t *testing.T) {
 	service, pool, id := setup(t, &scriptedLLM{})
-	if err := service.SaveContent(context.Background(), id, good); err != nil {
+	if err := service.SaveContent(context.Background(), id, turkish, good); err != nil {
 		t.Fatal(err)
 	}
 
 	bad := good
 	bad.SMS = strings.Repeat("a", 161)
 	var invalid *content.InvalidError
-	if err := service.SaveContent(context.Background(), id, bad); !errors.As(err, &invalid) {
+	if err := service.SaveContent(context.Background(), id, turkish, bad); !errors.As(err, &invalid) {
 		t.Errorf("err = %v, want a content.InvalidError", err)
 	}
 	if got := stored(t, pool, id); got == nil || *got != good {
@@ -209,10 +218,73 @@ func TestSaveContentChecksAnEdit(t *testing.T) {
 
 func TestUnknownCampaign(t *testing.T) {
 	service, _, id := setup(t, &scriptedLLM{})
-	if err := service.SaveContent(context.Background(), id+1, good); !errors.Is(err, campaign.ErrNotFound) {
+	if err := service.SaveContent(context.Background(), id+1, turkish, good); !errors.Is(err, campaign.ErrNotFound) {
 		t.Errorf("save: err = %v, want ErrNotFound", err)
 	}
-	if _, err := service.WriteContent(context.Background(), id+1, nil); !errors.Is(err, campaign.ErrNotFound) {
+	if _, err := service.WriteContent(context.Background(), id+1, turkish, nil); !errors.Is(err, campaign.ErrNotFound) {
+		t.Errorf("write: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreateListsTheLanguagesOfTheAudience(t *testing.T) {
+	service, pool, _ := setup(t, &scriptedLLM{})
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO users (first_name, last_name, email, phone, city, sms_consent, email_consent, language)
+		VALUES ('Eve', 'Ak', 'c@example.com', '3', 'Ankara', true,  false, 'en'),
+		       ('Bob', 'Ak', 'd@example.com', '4', 'Ankara', false, false, 'en')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.Create(context.Background(), "brief", []byte(rule))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bob allows no channel, so nobody has to write for him.
+	want := []campaign.Language{{Code: "tr", People: 2}, {Code: "en", People: 1}}
+	if !slices.Equal(created.Languages, want) {
+		t.Errorf("languages = %+v, want %+v", created.Languages, want)
+	}
+}
+
+func TestOtherLanguagesFollowTheOriginal(t *testing.T) {
+	translated := content.Content{SMS: "Hello", EmailSubject: "Subject", EmailBody: "Text"}
+	client := &scriptedLLM{answers: []string{encode(t, good), encode(t, translated), encode(t, good)}}
+	service, _, id := setup(t, client)
+	ctx := context.Background()
+	ignore := func(content.Content) {}
+
+	if _, err := service.WriteContent(ctx, id, turkish, ignore); err != nil {
+		t.Fatal(err)
+	}
+	edited := good
+	edited.SMS = "Selam"
+	if err := service.SaveContent(ctx, id, turkish, edited); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.WriteContent(ctx, id, english, ignore); err != nil {
+		t.Fatal(err)
+	}
+	// Writing the original again starts from the brief, not from its translation.
+	if _, err := service.WriteContent(ctx, id, turkish, ignore); err != nil {
+		t.Fatal(err)
+	}
+
+	first, second, third := client.requests[0], client.requests[1], client.requests[2]
+	if first.Language != "tr" || first.Original != nil || third.Original != nil {
+		t.Errorf("the original was written from another text: %+v, %+v", first, third)
+	}
+	if second.Language != "en" || second.Original == nil || *second.Original != edited {
+		t.Errorf("the translation started from %+v, want the edited original", second.Original)
+	}
+}
+
+func TestUnknownLanguage(t *testing.T) {
+	service, _, id := setup(t, &scriptedLLM{})
+	klingon := campaign.Version{Language: "tlh"}
+	if err := service.SaveContent(context.Background(), id, klingon, good); !errors.Is(err, campaign.ErrNotFound) {
+		t.Errorf("save: err = %v, want ErrNotFound", err)
+	}
+	if _, err := service.WriteContent(context.Background(), id, klingon, nil); !errors.Is(err, campaign.ErrNotFound) {
 		t.Errorf("write: err = %v, want ErrNotFound", err)
 	}
 }

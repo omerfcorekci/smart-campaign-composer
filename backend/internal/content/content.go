@@ -27,6 +27,9 @@ const (
 // Variables lists the names that a text may use, as in {{first_name}}.
 var Variables = []string{"first_name", "last_name", "city"}
 
+// Languages lists the languages that a user can have and a text can be in.
+var Languages = []string{"tr", "en"}
+
 var placeholder = regexp.MustCompile(`\{\{([a-z_]+)\}\}`)
 
 // Content is the text of one campaign. It may contain variables.

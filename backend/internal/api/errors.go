@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
@@ -30,6 +31,7 @@ func respondError(w http.ResponseWriter, r *http.Request, err error) {
 func describeError(r *http.Request, err error) (int, errorBody) {
 	var invalidRule *segment.InvalidError
 	var invalidContent *content.InvalidError
+	var missingText *campaign.MissingTextError
 	switch {
 	case errors.Is(err, audience.ErrInvalidBrief):
 		return http.StatusBadRequest, errorBody{Error: "Write a brief of 1 to 2,000 characters."}
@@ -39,6 +41,8 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 		return http.StatusConflict, errorBody{Error: "This campaign is already approved, so its text cannot change."}
 	case errors.Is(err, campaign.ErrContentChanged):
 		return http.StatusConflict, errorBody{Error: "The stored text is not the one you approved, so nothing was sent. Save your text and approve it again."}
+	case errors.As(err, &missingText):
+		return http.StatusUnprocessableEntity, errorBody{Error: "Some people in this audience read another language. Write a text for: " + strings.Join(missingText.Languages, ", ") + "."}
 	case errors.Is(err, campaign.ErrSendTime):
 		return http.StatusUnprocessableEntity, errorBody{Error: "Choose a send time in the future, at most 90 days from now."}
 	case errors.Is(err, campaign.ErrNotApproved):

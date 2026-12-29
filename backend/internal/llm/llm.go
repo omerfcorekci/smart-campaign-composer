@@ -40,6 +40,11 @@ type SegmentRequest struct {
 // ContentRequest is the input for campaign text.
 type ContentRequest struct {
 	Brief string
+	// Language is the code of the language to write in, such as "tr".
+	Language string
+	// Original is the text of the campaign in another language, when there is
+	// one. The new text has to say the same.
+	Original *content.Content
 	// Rule is the segment rule that selects the recipients.
 	Rule          json.RawMessage
 	LongestValues content.Lengths

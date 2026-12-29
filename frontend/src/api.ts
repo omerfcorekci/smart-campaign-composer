@@ -25,8 +25,13 @@ export type ContentField = keyof Content
 
 export type Problem = { field: string; message: string }
 
+/** Says which text of a campaign is meant. */
+export type Version = { language: string }
+
 export type Campaign = {
   id: number
+  /** Languages of the recipients, the most common first. Each needs a text. */
+  languages: { code: string; people: number }[]
   /** Length of the longest value of each variable. */
   longest_values: Record<string, number>
   character_limit: Record<ContentField, number>
@@ -69,17 +74,19 @@ export async function createCampaign(brief: string, rule: Rule): Promise<Campaig
   return response.json()
 }
 
-export async function saveContent(id: number, content: Content): Promise<Content> {
-  const response = await send('PUT', `/api/campaigns/${id}/content`, content)
+const textUrl = (id: number, { language }: Version) => `/api/campaigns/${id}/texts/${language}`
+
+export async function saveContent(id: number, version: Version, content: Content): Promise<Content> {
+  const response = await send('PUT', textUrl(id, version), content)
   return response.json()
 }
 
 /** send_at is null when the campaign goes out right after the approval. */
 export type Approval = { sms: number; email: number; send_at: string | null }
 
-/** Approves exactly this text. The backend refuses if it has stored another one. */
-export async function approveCampaign(id: number, content: Content, sendAt: Date | null): Promise<Approval> {
-  const response = await send('POST', `/api/campaigns/${id}/approval`, { content, send_at: sendAt })
+/** Approves exactly these texts. The backend refuses if it has stored others. */
+export async function approveCampaign(id: number, texts: (Version & Content)[], sendAt: Date | null): Promise<Approval> {
+  const response = await send('POST', `/api/campaigns/${id}/approval`, { texts, send_at: sendAt })
   return response.json()
 }
 
@@ -114,8 +121,8 @@ export async function listCampaigns(): Promise<ApprovedCampaign[]> {
  * This is a POST read with fetch. EventSource only supports GET, and it would
  * reconnect by itself and start the model again.
  */
-export async function* writeContent(id: number, signal: AbortSignal): AsyncGenerator<WriteEvent> {
-  const response = await send('POST', `/api/campaigns/${id}/content`, undefined, signal)
+export async function* writeContent(id: number, version: Version, signal: AbortSignal): AsyncGenerator<WriteEvent> {
+  const response = await send('POST', textUrl(id, version), undefined, signal)
   for await (const { event, data } of readEvents(response.body!)) {
     const body = JSON.parse(data)
     switch (event) {

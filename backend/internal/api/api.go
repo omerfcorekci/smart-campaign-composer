@@ -24,8 +24,8 @@ type Audiences interface {
 // Campaigns creates campaigns, changes their text, and approves them.
 type Campaigns interface {
 	Create(ctx context.Context, brief string, rawRule []byte) (campaign.Campaign, error)
-	WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error)
-	SaveContent(ctx context.Context, id int64, text content.Content) error
+	WriteContent(ctx context.Context, id int64, version campaign.Version, onDraft func(content.Content)) (content.Content, error)
+	SaveContent(ctx context.Context, id int64, version campaign.Version, text content.Content) error
 	Approve(ctx context.Context, id int64, request campaign.ApprovalRequest) (campaign.Approval, error)
 	Cancel(ctx context.Context, id int64) (canceled int64, err error)
 }
@@ -34,8 +34,8 @@ type Campaigns interface {
 func Register(mux *http.ServeMux, audiences Audiences, campaigns Campaigns) {
 	mux.HandleFunc("POST /audience-previews", previewAudience(audiences))
 	mux.HandleFunc("POST /campaigns", createCampaign(campaigns))
-	mux.HandleFunc("POST /campaigns/{id}/content", writeContent(campaigns))
-	mux.HandleFunc("PUT /campaigns/{id}/content", saveContent(campaigns))
+	mux.HandleFunc("POST /campaigns/{id}/texts/{language}", writeContent(campaigns))
+	mux.HandleFunc("PUT /campaigns/{id}/texts/{language}", saveContent(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/approval", approveCampaign(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/cancellation", cancelCampaign(campaigns))
 }
@@ -88,7 +88,7 @@ func writeContent(campaigns Campaigns) http.HandlerFunc {
 			return
 		}
 		events := eventStream{w: w}
-		text, err := campaigns.WriteContent(r.Context(), id, func(draft content.Content) {
+		text, err := campaigns.WriteContent(r.Context(), id, version(r), func(draft content.Content) {
 			events.send("draft", draft)
 		})
 
@@ -117,7 +117,7 @@ func saveContent(campaigns Campaigns) http.HandlerFunc {
 		if !readJSON(w, r, &text) {
 			return
 		}
-		if err := campaigns.SaveContent(r.Context(), id, text); err != nil {
+		if err := campaigns.SaveContent(r.Context(), id, version(r), text); err != nil {
 			respondError(w, r, err)
 			return
 		}
@@ -157,6 +157,11 @@ func cancelCampaign(campaigns Campaigns) http.HandlerFunc {
 		}
 		httpserver.WriteJSON(w, http.StatusOK, map[string]int64{"canceled": canceled})
 	}
+}
+
+// version reads which text a request is about. The service refuses unknown ones.
+func version(r *http.Request) campaign.Version {
+	return campaign.Version{Language: r.PathValue("language")}
 }
 
 func campaignID(w http.ResponseWriter, r *http.Request) (id int64, ok bool) {

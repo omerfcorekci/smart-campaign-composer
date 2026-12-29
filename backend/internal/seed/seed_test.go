@@ -33,16 +33,19 @@ func TestUsersCoverEveryConsentCombination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var combinations, realAddresses int
+	var combinations, languages, realAddresses int
 	err := pool.QueryRow(ctx, `
-		SELECT count(DISTINCT (sms_consent, email_consent)),
+		SELECT count(DISTINCT (sms_consent, email_consent)), count(DISTINCT language),
 		       count(*) FILTER (WHERE email NOT LIKE '%@example.com')
-		FROM users`).Scan(&combinations, &realAddresses)
+		FROM users`).Scan(&combinations, &languages, &realAddresses)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if combinations != 4 {
 		t.Errorf("got %d consent combinations, want all 4", combinations)
+	}
+	if languages != 2 {
+		t.Errorf("got %d languages, want 2", languages)
 	}
 	if realAddresses != 0 {
 		t.Errorf("%d users have an address outside example.com", realAddresses)

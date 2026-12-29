@@ -63,7 +63,7 @@ func Users(ctx context.Context, pool *pgxpool.Pool) (created int64, err error) {
 		}
 		created, err = tx.CopyFrom(ctx,
 			pgx.Identifier{"users"},
-			[]string{"first_name", "last_name", "email", "phone", "city", "sms_consent", "email_consent"},
+			[]string{"first_name", "last_name", "email", "phone", "city", "sms_consent", "email_consent", "language"},
 			pgx.CopyFromRows(userRows()),
 		)
 		if err != nil {
@@ -76,6 +76,7 @@ func Users(ctx context.Context, pool *pgxpool.Pool) (created int64, err error) {
 
 func userRows() [][]any {
 	random := rand.New(rand.NewPCG(1, 1))
+	languages := rand.New(rand.NewPCG(3, 3))
 	rows := make([][]any, UserCount)
 	for i := range rows {
 		first := firstNames[random.IntN(len(firstNames))]
@@ -86,7 +87,11 @@ func userRows() [][]any {
 		city := cities[random.IntN(len(cities))]
 		smsConsent := random.Float64() < 0.70
 		emailConsent := random.Float64() < 0.80
-		rows[i] = []any{first, last, email, phone, city, smsConsent, emailConsent}
+		language := "tr"
+		if languages.Float64() < 0.12 {
+			language = "en"
+		}
+		rows[i] = []any{first, last, email, phone, city, smsConsent, emailConsent, language}
 	}
 	return rows
 }

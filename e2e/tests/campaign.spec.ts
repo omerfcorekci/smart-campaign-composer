@@ -29,6 +29,11 @@ test('a brief becomes approved messages that all arrive', async ({ page, request
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Preview' })).toContainText('Merhaba Zeynep, sepetin seni bekliyor!')
 
+  // People who read English get their own text, and it is out of date now.
+  await button(page, 'English').click()
+  await expect(sms(page)).toHaveValue(/^Hello {{first_name}}/)
+  await expect(page.getByText('The Turkish text changed after this one was written.')).toBeVisible()
+
   page.once('dialog', (dialog) => dialog.accept())
   await button(page, 'Approve and send').click()
   await expect(page.getByText(`Approved. ${people.sms} SMS and ${people.email} emails are queued.`)).toBeVisible()

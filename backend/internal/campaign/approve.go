@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,6 +29,14 @@ var (
 	ErrNotApproved = errors.New("campaign is not approved")
 )
 
+// MissingTextError means that recipients read a language without a text. Nobody
+// gets a message in another language without a person deciding so.
+type MissingTextError struct{ Languages []string }
+
+func (e *MissingTextError) Error() string {
+	return "no text for: " + strings.Join(e.Languages, ", ")
+}
+
 // maxDelay is how far ahead a campaign can be scheduled.
 const maxDelay = 90 * 24 * time.Hour
 
@@ -37,8 +47,8 @@ type Queue interface {
 
 // ApprovalRequest is what a person approves.
 type ApprovalRequest struct {
-	// Content is the text the person saw.
-	Content content.Content `json:"content"`
+	// Texts holds every text the person saw.
+	Texts []Text `json:"texts"`
 	// SendAt is the time to send. Nil means now.
 	SendAt *time.Time `json:"send_at"`
 }
@@ -53,12 +63,11 @@ type Approval struct {
 // Approve freezes the text and the recipients, and queues one message per person
 // and channel. All of it happens in one transaction, or not at all.
 //
-// If the stored text is not the one the person saw, for example because of an
+// If a stored text is not the one the person saw, for example because of an
 // edit in another tab, nothing is sent.
 //
 // Repeating the same approval changes nothing and returns the same result.
 func (s *Service) Approve(ctx context.Context, id int64, request ApprovalRequest) (Approval, error) {
-	seen := request.Content
 	if request.SendAt != nil {
 		// PostgreSQL stores microseconds, and repeats are compared with it.
 		sendAt := request.SendAt.UTC().Truncate(time.Microsecond)
@@ -78,20 +87,23 @@ func (s *Service) Approve(ctx context.Context, id int64, request ApprovalRequest
 	var approval Approval
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var rawRule []byte
-		var sms, subject, body *string
 		var approved bool
 		var sendAt *time.Time
 		// The lock makes a second approval, or an edit, wait for this one.
 		err := tx.QueryRow(ctx, `
-			SELECT rule, sms, email_subject, email_body, approved_at IS NOT NULL, send_at
-			FROM campaigns WHERE id = $1 FOR UPDATE`, id).Scan(&rawRule, &sms, &subject, &body, &approved, &sendAt)
+			SELECT rule, approved_at IS NOT NULL, send_at
+			FROM campaigns WHERE id = $1 FOR UPDATE`, id).Scan(&rawRule, &approved, &sendAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("read campaign: %w", err)
 		}
-		if sms == nil || seen != (content.Content{SMS: *sms, EmailSubject: *subject, EmailBody: *body}) {
+		texts, err := readTexts(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if len(texts) == 0 || !sameTexts(texts, request.Texts) {
 			return ErrContentChanged
 		}
 		if approved {
@@ -106,14 +118,16 @@ func (s *Service) Approve(ctx context.Context, id int64, request ApprovalRequest
 		}
 
 		// The users may have changed since the text was stored.
-		if err := seen.Validate(longest); err != nil {
-			return err
+		for _, text := range texts {
+			if err := text.Validate(longest); err != nil {
+				return err
+			}
 		}
 		rule, err := segment.Parse(rawRule, cities)
 		if err != nil {
 			return err
 		}
-		if err := insertMessages(ctx, tx, id, rule, seen); err != nil {
+		if err := insertMessages(ctx, tx, id, rule, texts); err != nil {
 			return err
 		}
 		if err := s.queueMessages(ctx, tx, id, request.SendAt); err != nil {
@@ -131,11 +145,29 @@ func (s *Service) Approve(ctx context.Context, id int64, request ApprovalRequest
 	return approval, nil
 }
 
-// insertMessages writes one message for each channel a user allows.
-func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segment.Rule, text content.Content) error {
+// sameTexts ignores the order, which says nothing about what a person saw.
+func sameTexts(stored, seen []Text) bool {
+	if len(stored) != len(seen) {
+		return false
+	}
+	for _, text := range stored {
+		if !slices.Contains(seen, text) {
+			return false
+		}
+	}
+	return true
+}
+
+// insertMessages writes one message for each channel a user allows, in the
+// user's language.
+func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segment.Rule, texts []Text) error {
+	byVersion := map[Version]content.Content{}
+	for _, text := range texts {
+		byVersion[text.Version] = text.Content
+	}
 	where, args := rule.SQL()
 	rows, err := tx.Query(ctx, `
-		SELECT u.id, u.first_name, u.last_name, u.city, u.phone, u.email, u.sms_consent, u.email_consent
+		SELECT u.id, u.first_name, u.last_name, u.city, u.phone, u.email, u.sms_consent, u.email_consent, u.language
 		FROM users u
 		WHERE (u.sms_consent OR u.email_consent) AND `+where, args...)
 	if err != nil {
@@ -143,10 +175,18 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 	}
 
 	var messages [][]any
+	var missing []string // languages without a text
 	var userID int64
-	var firstName, lastName, city, phone, email string
+	var firstName, lastName, city, phone, email, language string
 	var smsConsent, emailConsent bool
-	_, err = pgx.ForEachRow(rows, []any{&userID, &firstName, &lastName, &city, &phone, &email, &smsConsent, &emailConsent}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&userID, &firstName, &lastName, &city, &phone, &email, &smsConsent, &emailConsent, &language}, func() error {
+		text, ok := byVersion[Version{Language: language}]
+		if !ok {
+			if !slices.Contains(missing, language) {
+				missing = append(missing, language)
+			}
+			return nil
+		}
 		personal := text.Render(map[string]string{"first_name": firstName, "last_name": lastName, "city": city})
 		if smsConsent {
 			messages = append(messages, []any{campaignID, userID, "sms", phone, "", personal.SMS})
@@ -158,6 +198,10 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 	})
 	if err != nil {
 		return fmt.Errorf("list recipients: %w", err)
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return &MissingTextError{Languages: missing}
 	}
 	if len(messages) == 0 {
 		return ErrNoRecipients
