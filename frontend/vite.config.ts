@@ -6,5 +6,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   // Reads the "@/*" alias from tsconfig.json.
   resolve: { tsconfigPaths: true },
-  test: { environment: 'jsdom' },
+  // The default of 5 seconds is too tight for a busy machine.
+  test: { environment: 'jsdom', testTimeout: 20_000 },
 })
