@@ -100,7 +100,7 @@ An approval can also name a time up to 90 days ahead. The recipients and the tex
 - What is not marked never reached the provider. It is canceled at once.
 - What is marked was on the way. The provider is asked to void it by its idempotency key: from then on it can never arrive, and if it already did, the provider says so. Until the answer is there, the page shows it as "Checking".
 
-In a manual test, three campaigns to about 7,500 people were stopped after 3, 5, and 7 seconds. Each time everything was settled within 0.6 seconds, our numbers and the provider's were equal, and nothing arrived later.
+In a manual test, three campaigns with about 7,500 messages each were stopped after 3, 5, and 7 seconds. Each time everything was settled within 0.6 seconds, our numbers and the provider's were equal, and nothing arrived later.
 
 For each job, a worker waits for a free slot, reads the message and the person's current permission, sends, and stores the result:
 
