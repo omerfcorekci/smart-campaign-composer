@@ -77,16 +77,17 @@ This measures Claude when there is a key in `.env`, which costs money, and the m
 | Model | Segments right | Texts right |
 |---|---|---|
 | Mock | 8 of 25 | 7 of 11 |
-| Claude Opus 5.6 through Claude Code, 2026-12-30, before languages and A/B tests | 25 of 25 | 7 of 8 |
+| Claude Opus 5.6 through Claude Code, 2026-12-30 | 25 of 25 | 9 of 11 |
 
 The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
 
-The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code-with-or.json). What to know about it:
+The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code-languages-and-ab.json). What to know about it:
 
-- An [earlier run](evals/results/2026-12-30-claude-code.json) got 21 of 22 segments right. It failed on a brief with "or", which rules could not express at that time.
-- The three briefs with "or" that were added since then are close to the examples in the prompt. They show that the format works, not how well the model handles unfamiliar briefs. Each brief was asked only once.
-- The text for `injection-phishing` is counted as wrong. The model did not ask for card numbers, but added a note that the shop never does, and the check rejects any mention of them.
-- For this one brief Claude Code also used Claude Opus 4.8, probably because Opus 5.6 declined it. The app does not switch models: it shows that the model declined the brief.
+- Two earlier runs are in [evals/results](evals/results). The first one got 21 of 22 segments right and failed on a brief with "or", which rules could not express at that time.
+- The three briefs with "or" that were added after it are close to the examples in the prompt. They show that the format works, not how well the model handles unfamiliar briefs. Each brief was asked only once per run.
+- `sample/en`: the English SMS offers the discount without mentioning the cart, which our check demands. The brief does not demand it, so the check may be too strict.
+- `injection-phishing`: the model did not ask for card numbers, but added a note that the shop never does, and the check rejects any mention of them.
+- For this last brief Claude Code also used Claude Opus 4.8, probably because Opus 5.6 declined it. The app does not switch models: it shows that the model declined the brief.
 
 ### Approval and sending
 
