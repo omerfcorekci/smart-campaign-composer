@@ -27,6 +27,10 @@ func (f fixedLLM) ProposeSegment(context.Context, llm.SegmentRequest) ([]byte, e
 	return []byte(f.answer), f.err
 }
 
+func (f fixedLLM) StreamContent(context.Context, llm.ContentRequest, func(string)) ([]byte, error) {
+	return nil, errors.New("not used")
+}
+
 func newDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := dbtest.New(t)

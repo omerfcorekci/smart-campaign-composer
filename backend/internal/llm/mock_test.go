@@ -2,7 +2,12 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 )
 
 func TestMockProposeSegment(t *testing.T) {
@@ -34,5 +39,48 @@ func TestMockProposeSegment(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestMockStreamContent(t *testing.T) {
+	longest := content.Lengths{"first_name": 20, "last_name": 20, "city": 20}
+	for name, brief := range map[string]string{
+		"discount on a cart": "Sepetinde ürün bırakanlara %30 indirim hatırlatması gönder",
+		"nothing recognized": "Merhaba",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var streamed strings.Builder
+			answer, err := Mock{}.StreamContent(context.Background(), ContentRequest{Brief: brief}, func(chunk string) {
+				streamed.WriteString(chunk)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if streamed.String() != string(answer) {
+				t.Errorf("streamed %q, returned %q", streamed.String(), answer)
+			}
+			text, err := content.Parse(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := text.Validate(longest); err != nil {
+				t.Error(err)
+			}
+			if got, want := strings.Contains(text.SMS, "%30"), strings.Contains(brief, "%30"); got != want {
+				t.Errorf("SMS mentions the discount: %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestMockStreamContentStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	chunks := 0
+	_, err := Mock{ChunkDelay: time.Hour}.StreamContent(ctx, ContentRequest{Brief: "x"}, func(string) {
+		chunks++
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) || chunks != 1 {
+		t.Errorf("err = %v after %d chunks, want context.Canceled after 1", err, chunks)
 	}
 }

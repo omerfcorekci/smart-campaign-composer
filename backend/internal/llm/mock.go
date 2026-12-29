@@ -6,17 +6,24 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
+
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 )
 
 // Mock is a Client without a model. It looks for a few Turkish keywords, so
 // the app and the tests work without an API key. It does not understand a brief.
-type Mock struct{}
+type Mock struct {
+	// ChunkDelay is the pause between two pieces of streamed text.
+	ChunkDelay time.Duration
+}
 
 var (
 	lastDays   = regexp.MustCompile(`son (\d{1,3}) gün`)
 	noPurchase = regexp.MustCompile(`(alışveriş yap|satın al)ma(yan|mış|dı)`)
 	purchase   = regexp.MustCompile(`(alışveriş yap|satın al)(an|mış|dı)`)
+	discount   = regexp.MustCompile(`(?:%|yüzde )(\d{1,2})`)
 	everyone   = regexp.MustCompile(`(tüm|bütün) (kullanıcı|müşteri)|herkese`)
 )
 
@@ -58,6 +65,42 @@ func (Mock) ProposeSegment(_ context.Context, request SegmentRequest) ([]byte, e
 		conditions = append(conditions, map[string]any{"type": "all_users"})
 	}
 	return json.Marshal(map[string]any{"conditions": conditions, "unsupported": []string{}})
+}
+
+// StreamContent implements Client. It fills a fixed text with the discount from
+// the brief and sends it in small pieces.
+func (m Mock) StreamContent(ctx context.Context, request ContentRequest, onChunk func(string)) ([]byte, error) {
+	brief := turkishLower(request.Brief)
+	reminder, offer, subject := "", "Senin için güzel haberlerimiz var.", "sana bir haberimiz var"
+	if strings.Contains(brief, "sepet") {
+		reminder = "Sepetindeki ürünler seni bekliyor. "
+	}
+	if match := discount.FindStringSubmatch(brief); match != nil {
+		offer = "Sana özel %" + match[1] + " indirimi kaçırma!"
+		subject = "%" + match[1] + " indirim seni bekliyor"
+	}
+
+	answer, err := json.Marshal(content.Content{
+		SMS:          "Merhaba {{first_name}}! " + reminder + offer,
+		EmailSubject: "{{first_name}}, " + subject,
+		EmailBody:    "Merhaba {{first_name}},\n\n" + reminder + offer + "\n\nGörüşmek üzere!",
+	})
+	if err != nil {
+		return nil, err
+	}
+	const chunkLength = 6
+	for rest := []rune(string(answer)); len(rest) > 0; {
+		size := min(chunkLength, len(rest))
+		onChunk(string(rest[:size]))
+		rest = rest[size:]
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(m.ChunkDelay):
+		}
+	}
+	return answer, nil
 }
 
 // turkishLower maps İ to i and I to ı, unlike strings.ToLower.
