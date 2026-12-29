@@ -40,18 +40,26 @@ func Migrate(ctx context.Context, url string) error {
 	}
 	defer db.Close()
 
-	files, err := fs.Sub(migrationFiles, "migrations")
+	migrator, err := newMigrator(db)
 	if err != nil {
-		return fmt.Errorf("read migrations: %w", err)
+		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, files)
-	if err != nil {
-		return fmt.Errorf("prepare migrations: %w", err)
-	}
-	if _, err := provider.Up(ctx); err != nil {
+	if _, err := migrator.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return migrateQueue(ctx, url)
+}
+
+func newMigrator(db *sql.DB) (*goose.Provider, error) {
+	files, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("read migrations: %w", err)
+	}
+	migrator, err := goose.NewProvider(goose.DialectPostgres, db, files)
+	if err != nil {
+		return nil, fmt.Errorf("prepare migrations: %w", err)
+	}
+	return migrator, nil
 }
 
 // migrateQueue creates River's own tables. River ships these migrations with
