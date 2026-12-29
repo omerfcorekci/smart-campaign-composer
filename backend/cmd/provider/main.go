@@ -12,6 +12,7 @@ import (
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/config"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/mockprovider"
 )
 
 func main() {
@@ -20,6 +21,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, nil)
+	mockprovider.New(mockprovider.Random).Register(mux)
 
 	if err := httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8081"), mux); err != nil {
 		slog.Error("provider stopped", "error", err)
