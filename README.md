@@ -2,7 +2,7 @@
 
 A marketer writes a campaign brief in natural language. Claude proposes an audience and SMS and email content, a human approves, and the system sends the messages through a queue to a mock provider while a dashboard shows live status.
 
-**Status:** only the project skeleton exists. See [Limitations](#limitations).
+**Status:** a brief can be turned into an audience with a mock language model. Content, approval, and sending are not built yet. See [Limitations](#limitations).
 
 ## Setup
 
@@ -33,15 +33,28 @@ make test
 
 `api` and `worker` answer `GET /healthz` (the process is alive) and `GET /readyz` (the database is reachable too). `provider` answers both without any dependency.
 
+A brief becomes an audience in three steps, all in `api`:
+
+1. The language model proposes a segment rule as JSON. The brief and the answer are both treated as untrusted.
+2. The backend accepts only known condition types, fields, and operators, and rejects everything else.
+3. The rule becomes a SQL filter made of fixed text and bound parameters, and the matching users are counted per channel permission.
+
 The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 
 ## Limitations
 
 Not built yet:
 
-- Turning a brief into an audience, and any use of Claude or a mock LLM
+- The real Claude API. The app always uses a mock that looks for a few Turkish keywords and does not understand a brief
+- Measuring how correct the generated rules are
 - Content generation, editing, and approval
 - Sending: queue, rate limit, retries, consent checks, and duplicate protection
 - The mock provider's send endpoint and its simulated errors, delays, and 429 responses
 - The live dashboard and metrics
 - End-to-end browser tests
+
+Known limits of what exists:
+
+- A segment is a flat list of conditions that must all match, so "A or B" across different conditions cannot be expressed.
+- A rule can use the city, the number of cart additions or purchases, and the amount spent, over the last 1 to 365 days or all time.
+- The seed history ends on the day the database is created. If it gets old, `docker compose down -v` followed by `docker compose up` creates it again.
