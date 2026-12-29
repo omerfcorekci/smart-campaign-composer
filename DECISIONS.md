@@ -97,7 +97,9 @@ Important technical decisions, with the alternatives considered and the reasons.
 - River allows 25 attempts by default; we allow 5. A 429 pauses the whole channel for the `Retry-After` time without using up an attempt.
 - River deletes completed jobs after 24 hours by default, so delivery history is read from `messages`, never from River's tables.
 
-**Reason:** The reason for keeping the queue in PostgreSQL is in decision 2. The reason for River over our own queue is still to be added.
+**Reason:** At first, because we would keep the send records in PostgreSQL anyway, I thought that using the same table as the queue would be the simpler solution. As I got into the details, I realized that a worker crashing in the middle of a job, putting unfinished jobs back into the queue, and managing retries would bring a serious amount of development and testing.
+
+What changed my mind is that River runs on PostgreSQL and lets me add the send jobs to the queue in the same transaction as the campaign approval. That way I could keep the data consistency of my first choice and spend my time on the problems that are specific to this project.
 
 ## 8. Cart and purchase history as events
 
@@ -158,3 +160,21 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Alternatives:** The browser's clock and time zone, as before, or the time zone of each recipient.
 
 **Reason:** The time should come from a more reliable source than the marketer's browser, because the date on that computer could be wrong.
+
+## 12. A real PostgreSQL in the tests
+
+**Date:** 2026-12-27
+
+**Context:** Much of the behavior that matters most, such as approving once or sharing one rate limit, depends on how the database handles several requests at the same time.
+
+**Choice:** Tests that touch the database run against a real PostgreSQL in a container. Each test gets its own database.
+
+**Alternatives:** A mock database, which is faster and needs no container.
+
+**Trade-off:** The tests take somewhat longer.
+
+**Reason:** The scenario I was most worried about was two approval requests for the same campaign arriving at the same time, where both read the campaign as not approved yet and try to create the same send records.
+
+With a mock database, I would define the behavior of transactions, row locks, and unique constraints myself, so the tests could pass even if one of my assumptions was wrong.
+
+That is why I preferred a real PostgreSQL, especially for the integration tests about concurrency and data consistency. I saw the somewhat longer test runs as an acceptable cost for catching this kind of error.
