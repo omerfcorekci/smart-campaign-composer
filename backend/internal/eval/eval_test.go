@@ -112,11 +112,12 @@ func TestMockPassesTheSampleBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := Score(cases, Ask(context.Background(), llm.Mock{}, requests, func(string) {}))
-	if len(results) != 3 {
-		t.Fatalf("%d results, want a segment and two texts", len(results))
+	if len(results) != 5 {
+		t.Fatalf("%d results, want a segment and four texts", len(results))
 	}
 	for _, result := range results {
-		if !result.Passed {
+		// The mock translates the brief and not the original.
+		if !result.Passed && result.ID != "content/sample/en-from-an-edited-original" {
 			t.Errorf("%s: %q", result.ID, result.Problems)
 		}
 	}

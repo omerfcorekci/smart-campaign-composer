@@ -33,7 +33,8 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 			(2, 4, 'sms',   'pending'),
 			(2, 1, 'email', 'skipped'),
 			(2, 2, 'email', 'sent')
-		) AS v (campaign, person, channel, status)`)
+		) AS v (campaign, person, channel, status);
+		UPDATE messages SET variant = 'B' WHERE campaign_id = 2 AND user_id = 2`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +52,8 @@ func TestListShowsApprovedCampaignsNewestFirst(t *testing.T) {
 	want := tracking.Status{
 		SMS:   tracking.Counts{Pending: 1, Sent: 2, Failed: 1},
 		Email: tracking.Counts{Sent: 1, Skipped: 1},
+		A:     tracking.Variant{Messages: 4, Sent: 1},
+		B:     tracking.Variant{Messages: 2, Sent: 2},
 	}
 	if campaigns[0].Status != want || campaigns[0].Status.Done() || !campaigns[1].Status.Done() {
 		t.Errorf("campaigns = %+v, want %+v for the running one", campaigns, want)
@@ -60,7 +63,7 @@ func TestListShowsApprovedCampaignsNewestFirst(t *testing.T) {
 func TestStatus(t *testing.T) {
 	service := tracking.NewService(newDatabase(t))
 	status, err := service.Status(context.Background(), 1)
-	if want := (tracking.Status{SMS: tracking.Counts{Sent: 1}}); err != nil || status != want {
+	if want := (tracking.Status{SMS: tracking.Counts{Sent: 1}, A: tracking.Variant{Messages: 1, Sent: 1}}); err != nil || status != want {
 		t.Errorf("status = %+v, err = %v; want %+v", status, err, want)
 	}
 	for name, id := range map[string]int64{"draft": 3, "unknown": 99} {

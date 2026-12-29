@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -29,12 +30,17 @@ var (
 	ErrNotApproved = errors.New("campaign is not approved")
 )
 
-// MissingTextError means that recipients read a language without a text. Nobody
-// gets a message in another language without a person deciding so.
-type MissingTextError struct{ Languages []string }
+// MissingTextError means that some recipients have no text in their language, or
+// for their variant of an A/B test. Nobody gets another text instead without a
+// person deciding so.
+type MissingTextError struct{ Versions []Version }
 
 func (e *MissingTextError) Error() string {
-	return "no text for: " + strings.Join(e.Languages, ", ")
+	names := make([]string, len(e.Versions))
+	for i, version := range e.Versions {
+		names[i] = version.Language + " " + version.Variant
+	}
+	return "no text for: " + strings.Join(names, ", ")
 }
 
 // maxDelay is how far ahead a campaign can be scheduled.
@@ -158,12 +164,26 @@ func sameTexts(stored, seen []Text) bool {
 	return true
 }
 
+// variantFor splits the people of an A/B test in two halves. It is as good as
+// random, but the same person always gets the same variant of a campaign, on
+// both channels.
+func variantFor(campaignID, userID int64) string {
+	hash := fnv.New32a()
+	fmt.Fprintf(hash, "%d:%d", campaignID, userID)
+	if hash.Sum32()%2 == 0 {
+		return "A"
+	}
+	return "B"
+}
+
 // insertMessages writes one message for each channel a user allows, in the
-// user's language.
+// user's language. With a text for variant B, half of the people get that one.
 func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segment.Rule, texts []Text) error {
 	byVersion := map[Version]content.Content{}
+	isTest := false
 	for _, text := range texts {
 		byVersion[text.Version] = text.Content
+		isTest = isTest || text.Variant == "B"
 	}
 	where, args := rule.SQL()
 	rows, err := tx.Query(ctx, `
@@ -175,24 +195,28 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 	}
 
 	var messages [][]any
-	var missing []string // languages without a text
+	var missing []Version
 	var userID int64
 	var firstName, lastName, city, phone, email, language string
 	var smsConsent, emailConsent bool
 	_, err = pgx.ForEachRow(rows, []any{&userID, &firstName, &lastName, &city, &phone, &email, &smsConsent, &emailConsent, &language}, func() error {
-		text, ok := byVersion[Version{Language: language}]
+		version := Version{Language: language, Variant: "A"}
+		if isTest {
+			version.Variant = variantFor(campaignID, userID)
+		}
+		text, ok := byVersion[version]
 		if !ok {
-			if !slices.Contains(missing, language) {
-				missing = append(missing, language)
+			if !slices.Contains(missing, version) {
+				missing = append(missing, version)
 			}
 			return nil
 		}
 		personal := text.Render(map[string]string{"first_name": firstName, "last_name": lastName, "city": city})
 		if smsConsent {
-			messages = append(messages, []any{campaignID, userID, "sms", phone, "", personal.SMS})
+			messages = append(messages, []any{campaignID, userID, "sms", version.Variant, phone, "", personal.SMS})
 		}
 		if emailConsent {
-			messages = append(messages, []any{campaignID, userID, "email", email, personal.EmailSubject, personal.EmailBody})
+			messages = append(messages, []any{campaignID, userID, "email", version.Variant, email, personal.EmailSubject, personal.EmailBody})
 		}
 		return nil
 	})
@@ -200,8 +224,7 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 		return fmt.Errorf("list recipients: %w", err)
 	}
 	if len(missing) > 0 {
-		slices.Sort(missing)
-		return &MissingTextError{Languages: missing}
+		return &MissingTextError{Versions: missing}
 	}
 	if len(messages) == 0 {
 		return ErrNoRecipients
@@ -209,7 +232,7 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 
 	_, err = tx.CopyFrom(ctx,
 		pgx.Identifier{"messages"},
-		[]string{"campaign_id", "user_id", "channel", "recipient", "subject", "body"},
+		[]string{"campaign_id", "user_id", "channel", "variant", "recipient", "subject", "body"},
 		pgx.CopyFromRows(messages),
 	)
 	if err != nil {

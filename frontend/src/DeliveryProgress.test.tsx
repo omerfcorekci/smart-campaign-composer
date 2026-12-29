@@ -8,6 +8,8 @@ import { FakeEventSource } from './fakeEventSource'
 const status = (pending: number): DeliveryStatus => ({
   sms: { pending, sent: 1500 - pending, failed: 2, skipped: 3, canceled: 0 },
   email: { pending: 0, sent: 10, failed: 0, skipped: 0, canceled: 0 },
+  a: { messages: 1515, sent: 1510 - pending },
+  b: { messages: 0, sent: 0 },
 })
 
 const renderProgress = (sendAt: string | null = null) =>
@@ -91,4 +93,15 @@ test('shows when a campaign is scheduled', () => {
   act(() => FakeEventSource.last.send(status(500)))
   expect(screen.getByText(/Scheduled for/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Cancel campaign' })).toBeTruthy()
+})
+
+test('compares the two versions of an A/B test, and only then', () => {
+  renderProgress()
+  act(() => FakeEventSource.last.send(status(0)))
+  expect(screen.queryByRole('region', { name: 'A/B test' })).toBeNull()
+
+  act(() => FakeEventSource.last.send({ ...status(0), a: { messages: 760, sent: 755 }, b: { messages: 755, sent: 750 } }))
+  const test = screen.getByRole('region', { name: 'A/B test' })
+  expect(test.textContent).toContain('Version A: 755 of 760 messages sent')
+  expect(test.textContent).toContain('Version B: 750 of 755 messages sent')
 })

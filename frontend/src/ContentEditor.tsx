@@ -28,15 +28,27 @@ type Draft = {
   saved?: Content
   edited: boolean
   problems: Problem[]
-  /** The original at the time this text was written from it. */
-  original?: Content
+  /** The text that this one was written from, as it was at that time. */
+  source?: Content
 }
 
 const languageNames = new Intl.DisplayNames('en', { type: 'language' })
 const number = new Intl.NumberFormat('en')
 
-const keyOf = (version: Version) => version.language
-const versionsOf = (campaign: Campaign): Version[] => campaign.languages.map(({ code }) => ({ language: code }))
+const keyOf = ({ language, variant }: Version) => `${language} ${variant}`
+
+/** All texts of a campaign, each one after the text that it is written from. */
+function versionsOf(campaign: Campaign, abTest: boolean): Version[] {
+  const variants = abTest ? (['A', 'B'] as const) : (['A'] as const)
+  return campaign.languages.flatMap(({ code }) => variants.map((variant) => ({ language: code, variant })))
+}
+
+/** The backend writes B from A, and other languages from the first one. */
+function sourceOf(version: Version, mainLanguage: string): Version | undefined {
+  if (version.language !== mainLanguage) return { ...version, language: mainLanguage }
+  return version.variant === 'B' ? { ...version, variant: 'A' } : undefined
+}
+
 const sameText = (a?: Content, b?: Content) =>
   a !== undefined && b !== undefined && a.sms === b.sms && a.email_subject === b.email_subject && a.email_body === b.email_body
 
@@ -44,6 +56,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   const [campaign, setCampaign] = useState<Campaign>()
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [active, setActive] = useState<Version>()
+  const [abTest, setAbTest] = useState(false)
   const [writing, setWriting] = useState(false)
   const [error, setError] = useState<string>()
   const [later, setLater] = useState(false)
@@ -53,9 +66,10 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   const running = useRef<AbortController>(undefined)
   useEffect(() => () => running.current?.abort(), [])
 
-  const versions = campaign ? versionsOf(campaign) : []
+  const versions = campaign ? versionsOf(campaign, abTest) : []
   const draft = active && drafts[keyOf(active)]
-  const original = versions[0] && drafts[keyOf(versions[0])]
+  const source = active && versions[0] && sourceOf(active, versions[0].language)
+  const sourceNow = source && drafts[keyOf(source)]?.saved
 
   function update(version: Version, change: Partial<Draft>) {
     const empty: Draft = { text: EMPTY, edited: false, problems: [] }
@@ -67,15 +81,15 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   }
 
   /** Writes one text. The result is the stored text, or nothing if it was rejected. */
-  async function writeOne(target: Campaign, version: Version, signal: AbortSignal, from?: Content) {
+  async function writeOne(target: Campaign, version: Version, signal: AbortSignal, source?: Content) {
     let stored: Content | undefined
     for await (const event of writeContent(target.id, version, signal)) {
       update(version, { text: event.content })
       if (event.type === 'done') {
         stored = event.content
-        update(version, { saved: event.content, original: from })
+        update(version, { saved: event.content, source })
       }
-      if (event.type === 'rejected') update(version, { problems: event.problems, original: from })
+      if (event.type === 'rejected') update(version, { problems: event.problems, source })
     }
     return stored
   }
@@ -93,19 +107,19 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
       const target = campaign ?? (await createCampaign(brief, segment.rule))
       if (controller.signal.aborted) return
       setCampaign(target)
-      const all = versionsOf(target)
-      let first = original?.saved
+      const all = versionsOf(target, abTest)
+      const saved = new Map(all.map((version) => [keyOf(version), drafts[keyOf(version)]?.saved]))
       for (const version of again ? [again] : all) {
         current = version
-        before = drafts[keyOf(version)]?.saved
+        before = saved.get(keyOf(version))
         setActive(version)
         update(version, { text: EMPTY, edited: false, problems: [] })
-        const isOriginal = keyOf(version) === keyOf(all[0])
-        const stored = await writeOne(target, version, controller.signal, isOriginal ? undefined : first)
-        if (isOriginal) first = stored
-        // The other languages follow the original, so it has to be right first.
+        const from = sourceOf(version, all[0].language)
+        const stored = await writeOne(target, version, controller.signal, from && saved.get(keyOf(from)))
+        // The next texts follow this one, so it has to be right first.
         if (!stored) break
-        // Reading starts with the original.
+        saved.set(keyOf(version), stored)
+        // Reading starts with the first text.
         if (!again && version === all.at(-1)) setActive(all[0])
       }
     } catch (cause) {
@@ -158,7 +172,9 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
     return sameText(saved, text)
   }
   const unsaved = versions.filter((version) => !isSaved(version))
-  const outdated = draft?.original !== undefined && original?.saved !== undefined && !sameText(draft.original, original.saved)
+  const outdated = draft?.source !== undefined && sourceNow !== undefined && !sameText(draft.source, sourceNow)
+  const nameOf = ({ language, variant }: Version) =>
+    abTest ? `${languageNames.of(language)} ${variant}` : `${languageNames.of(language)}`
 
   return (
     <Card>
@@ -185,20 +201,52 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
           </p>
         )}
 
-        {started && campaign && versions.length > 1 && (
-          <div role="group" aria-label="Language" className="flex flex-wrap gap-2">
-            {campaign.languages.map(({ code, people }) => (
-              <Button
-                key={code}
-                variant={active?.language === code ? 'secondary' : 'ghost'}
-                aria-pressed={active?.language === code}
-                onClick={() => setActive({ language: code })}
-                disabled={writing}
-              >
-                {languageNames.of(code)}
-                <span className="text-muted-foreground">{number.format(people)}</span>
-              </Button>
-            ))}
+        {/* The choice is part of the campaign once the first text exists. */}
+        {!started && !campaign && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              checked={abTest}
+              onChange={(event) => setAbTest(event.target.checked)}
+            />
+            Test two versions (A/B): each half of the audience gets one of them
+          </label>
+        )}
+
+        {started && campaign && active && versions.length > 1 && (
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {campaign.languages.length > 1 && (
+              <div role="group" aria-label="Language" className="flex gap-2">
+                {campaign.languages.map(({ code, people }) => (
+                  <Button
+                    key={code}
+                    variant={active.language === code ? 'secondary' : 'ghost'}
+                    aria-pressed={active.language === code}
+                    onClick={() => setActive({ ...active, language: code })}
+                    disabled={writing}
+                  >
+                    {languageNames.of(code)}
+                    <span className="text-muted-foreground">{number.format(people)}</span>
+                  </Button>
+                ))}
+              </div>
+            )}
+            {abTest && (
+              <div role="group" aria-label="Version" className="flex gap-2">
+                {(['A', 'B'] as const).map((variant) => (
+                  <Button
+                    key={variant}
+                    variant={active.variant === variant ? 'secondary' : 'ghost'}
+                    aria-pressed={active.variant === variant}
+                    onClick={() => setActive({ ...active, variant })}
+                    disabled={writing}
+                  >
+                    Version {variant}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -213,10 +261,9 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
           />
         )}
 
-        {editable && outdated && (
+        {editable && outdated && source && (
           <p className="text-destructive">
-            The {languageNames.of(versions[0].language)} text changed after this one was written. Write this one again, or
-            check that it still says the same.
+            The {nameOf(source)} text changed after this one was written. Write this one again, or check that it still fits.
           </p>
         )}
 
@@ -267,7 +314,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
             <span role="status" className="text-muted-foreground">
               {unsaved.length === 0
                 ? 'Saved'
-                : `Not saved yet: ${unsaved.map(({ language }) => languageNames.of(language)).join(', ')}`}
+                : `Not saved yet: ${unsaved.map(nameOf).join(', ')}`}
             </span>
           </div>
         )}

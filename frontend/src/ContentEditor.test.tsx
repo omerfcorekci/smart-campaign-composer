@@ -79,7 +79,7 @@ test('shows the text while it is written, then lets the marketer edit and save i
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   const [url, init] = editor.fetchMock.mock.calls.at(-1)!
-  expect(url).toBe('/api/campaigns/7/texts/tr')
+  expect(url).toBe('/api/campaigns/7/texts/tr/A')
   expect(JSON.parse(init.body as string)).toEqual({ ...text, sms: 'Selam' })
 })
 
@@ -169,7 +169,7 @@ test('approves exactly the saved text, locks it, and follows the delivery', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   expect(await screen.findByText('Approved. 12 SMS and 15 emails are queued.')).toBeTruthy()
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url === '/api/campaigns/7/approval')!
-  expect(JSON.parse(init.body as string)).toEqual({ texts: [{ language: 'tr', ...text }], send_at: null })
+  expect(JSON.parse(init.body as string)).toEqual({ texts: [{ language: 'tr', variant: 'A', ...text }], send_at: null })
   expect(field('SMS').readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
   expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
@@ -233,7 +233,7 @@ test('writes every language, and approves only when all are saved', async () => 
   })
   await editor.write()
   editor.push(sse('done', text))
-  await waitFor(() => expect(editor.fetchMock.mock.lastCall![0]).toBe('/api/campaigns/7/texts/en'))
+  await waitFor(() => expect(editor.fetchMock.mock.lastCall![0]).toBe('/api/campaigns/7/texts/en/A'))
   editor.push(sse('done', english))
   expect(await screen.findByText('Saved')).toBeTruthy()
   expect(field('SMS').value).toBe(text.sms)
@@ -256,7 +256,33 @@ test('writes every language, and approves only when all are saved', async () => 
   await screen.findByText(/^Approved/)
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
   expect(JSON.parse(init.body as string).texts).toEqual([
-    { language: 'tr', ...text, sms: 'Selam' },
-    { language: 'en', ...english },
+    { language: 'tr', variant: 'A', ...text, sms: 'Selam' },
+    { language: 'en', variant: 'A', ...english },
+  ])
+})
+
+test('writes both versions of an A/B test', async () => {
+  FakeEventSource.install()
+  const other: Content = { sms: 'Selam', email_subject: 'Başka konu', email_body: 'Başka metin' }
+  const editor = renderEditor({ approve: () => Response.json({ sms: 12, email: 15, send_at: null }) })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Test two versions/ }))
+  await editor.write()
+  editor.push(sse('done', text))
+  await waitFor(() => expect(editor.fetchMock.mock.lastCall![0]).toBe('/api/campaigns/7/texts/tr/B'))
+  editor.push(sse('done', other))
+  await screen.findByText('Saved')
+
+  expect(field('SMS').value).toBe(text.sms)
+  fireEvent.click(screen.getByRole('button', { name: 'Version B' }))
+  expect(field('SMS').value).toBe('Selam')
+  expect(screen.queryByRole('checkbox', { name: /Test two versions/ })).toBeNull()
+
+  vi.stubGlobal('confirm', () => true)
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
+  await screen.findByText(/^Approved/)
+  const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
+  expect(JSON.parse(init.body as string).texts).toEqual([
+    { language: 'tr', variant: 'A', ...text },
+    { language: 'tr', variant: 'B', ...other },
   ])
 })

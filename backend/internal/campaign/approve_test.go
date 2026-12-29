@@ -257,7 +257,7 @@ func TestEveryoneGetsTheirOwnLanguage(t *testing.T) {
 
 	// Ece reads English, and nobody decided what she should get.
 	var missing *campaign.MissingTextError
-	if _, err := service.Approve(ctx, id, now(good)); !errors.As(err, &missing) || missing.Languages[0] != "en" {
+	if _, err := service.Approve(ctx, id, now(good)); !errors.As(err, &missing) || missing.Versions[0] != english {
 		t.Fatalf("err = %v, want a MissingTextError for en", err)
 	}
 	if n := count(t, pool, "SELECT count(*) FROM messages"); n != 0 {
@@ -280,5 +280,56 @@ func TestEveryoneGetsTheirOwnLanguage(t *testing.T) {
 		SELECT count(*) FROM messages m JOIN users u ON u.id = m.user_id
 		WHERE m.channel = 'email' AND m.subject = CASE u.first_name WHEN 'Ece' THEN 'Subject' ELSE 'Konu' END`); n != 2 {
 		t.Errorf("%d emails are in the right language, want 2", n)
+	}
+}
+
+func TestABTestSplitsPeopleInHalves(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (first_name, last_name, email, phone, city, sms_consent, email_consent)
+		SELECT 'Can', 'Ak', n || '@test.example.com', 'p' || n, 'Ankara', true, true FROM generate_series(1, 1000) n`); err != nil {
+		t.Fatal(err)
+	}
+	b := content.Content{SMS: "B {{first_name}}", EmailSubject: "B", EmailBody: "B"}
+	versionB := campaign.Version{Language: "tr", Variant: "B"}
+	if err := service.SaveContent(ctx, id, versionB, b); err != nil {
+		t.Fatal(err)
+	}
+	request := campaign.ApprovalRequest{Texts: append(texts(good), campaign.Text{Version: versionB, Content: b})}
+	if _, err := service.Approve(ctx, id, request); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := count(t, pool, "SELECT count(DISTINCT user_id) FROM messages WHERE variant = 'B'"); n < 420 || n > 580 {
+		t.Errorf("%d of about 1000 people get B, want about half", n)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM (SELECT FROM messages GROUP BY user_id HAVING count(DISTINCT variant) > 1) p"); n != 0 {
+		t.Errorf("%d people get A on one channel and B on the other", n)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM messages WHERE (variant = 'B') <> (body LIKE 'B%')"); n != 0 {
+		t.Errorf("%d messages have the text of the other variant", n)
+	}
+}
+
+func TestABTestNeedsBothTexts(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	ctx := context.Background()
+	// Only B exists in English, so an English reader in half A has no text.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (first_name, last_name, email, phone, city, sms_consent, email_consent, language)
+		SELECT 'Eve', 'Ak', n || '@test.example.com', 'p' || n, 'Ankara', true, true, 'en' FROM generate_series(1, 50) n`); err != nil {
+		t.Fatal(err)
+	}
+	all := texts(good)
+	for _, version := range []campaign.Version{{Language: "tr", Variant: "B"}, {Language: "en", Variant: "B"}} {
+		if err := service.SaveContent(ctx, id, version, good); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, campaign.Text{Version: version, Content: good})
+	}
+	var missing *campaign.MissingTextError
+	if _, err := service.Approve(ctx, id, campaign.ApprovalRequest{Texts: all}); !errors.As(err, &missing) || len(missing.Versions) != 1 || missing.Versions[0] != english {
+		t.Errorf("err = %v, want a MissingTextError for en A", err)
 	}
 }

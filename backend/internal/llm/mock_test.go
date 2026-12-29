@@ -86,3 +86,21 @@ func TestMockStreamContentStopsWhenCancelled(t *testing.T) {
 		t.Errorf("err = %v after %d chunks, want context.Canceled after 1", err, chunks)
 	}
 }
+
+func TestMockWritesAnAlternative(t *testing.T) {
+	a := mockTurkish(true, "30")
+	answer, err := Mock{}.StreamContent(context.Background(), ContentRequest{Brief: "x", Language: "tr", AlternativeTo: &a}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := content.Parse(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Validate(content.Lengths{"first_name": 20}); err != nil {
+		t.Error(err)
+	}
+	if b.SMS == a.SMS || b.EmailSubject == a.EmailSubject || !strings.Contains(b.SMS, "%30") {
+		t.Errorf("B = %+v, want another text with the same offer as %+v", b, a)
+	}
+}

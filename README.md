@@ -45,12 +45,12 @@ A brief becomes an audience in three steps, all in `api`:
 
 "Added to the cart but did not buy in the last 30 days" leaves out people who bought early in that period and then filled a cart again. The backend derives them from the validated rule as a separate segment, and the marketer picks which segment the campaign is for.
 
-For the chosen segment, the model then writes the SMS and the email, once in each language that the recipients read (Turkish or English). The most common language comes first, and the other text is written from it, so an edit by the marketer carries over. The API streams the text to the browser as Server-Sent Events and checks the finished answer:
+For the chosen segment, the model then writes the SMS and the email, once in each language that the recipients read (Turkish or English). The most common language comes first, and the other text is written from it, so an edit by the marketer carries over. For an A/B test, the model also writes a second version of each text, and each half of the audience gets one of them. The same person always gets the same version, on both channels. The API streams the text to the browser as Server-Sent Events and checks the finished answer:
 
 - At most 160 characters for the SMS and 80 for the email subject, counted with the longest value of each variable, so a text cannot fit "Can" but break for "Abdulkadir".
 - Only the variables `{{first_name}}`, `{{last_name}}`, and `{{city}}`, and no control characters.
 
-If the text breaks a rule, the model gets one chance to correct it. If that fails too, the marketer sees the text with its problems. Only valid text is stored, and an edit goes through the same checks. Nobody gets a text in another language by accident: without a text for every language of the audience, the backend refuses the approval.
+If the text breaks a rule, the model gets one chance to correct it. If that fails too, the marketer sees the text with its problems. Only valid text is stored, and an edit goes through the same checks. Nobody gets the wrong text by accident: if a language or a version has no text for its recipients, the backend refuses the approval.
 
 ### How the model is kept in check
 
@@ -66,7 +66,7 @@ The instructions are in [segment.md](backend/internal/llm/prompts/segment.md) an
 
 ### Measuring the model
 
-[cases.json](backend/internal/eval/cases.json) has 25 briefs with the rules we expect, among them vague ones, ones with criteria that no rule can express, and three prompt injections. For eight of them the text is checked too, for the sample brief in both languages: limits, the facts that must appear, and invented links, codes, or discounts that must not. Only the first answer counts, without the correction that the app allows.
+[cases.json](backend/internal/eval/cases.json) has 25 briefs with the rules we expect, among them vague ones, ones with criteria that no rule can express, and three prompt injections. For eight of them the text is checked too, for the sample brief also in English and as version B: limits, the facts that must appear, and invented links, codes, or discounts that must not. Only the first answer counts, without the correction that the app allows.
 
 ```bash
 make eval
@@ -76,8 +76,8 @@ This measures Claude when there is a key in `.env`, which costs money, and the m
 
 | Model | Segments right | Texts right |
 |---|---|---|
-| Mock | 8 of 25 | 6 of 9 |
-| Claude Opus 5.6 through Claude Code, 2026-12-30, before texts had a language | 25 of 25 | 7 of 8 |
+| Mock | 8 of 25 | 7 of 11 |
+| Claude Opus 5.6 through Claude Code, 2026-12-30, before languages and A/B tests | 25 of 25 | 7 of 8 |
 
 The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
 
@@ -138,6 +138,7 @@ Not built yet:
 
 Known limits of what exists:
 
+- An A/B test splits the audience and counts the deliveries of each version. It cannot say which one worked better: nobody real reads the messages, so there are no opens, clicks, or purchases to compare.
 - Users have one of two languages, Turkish or English. A rule cannot select by language.
 - A rule has up to five groups with "or" between them, and up to ten conditions in each group.
 - People who bought early in a period and then filled a cart again become a separate segment only when the rule has a single group.

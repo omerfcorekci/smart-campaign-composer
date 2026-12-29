@@ -39,6 +39,19 @@ export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; s
           {scheduled && !isFinished(status) && <p className="font-medium">Scheduled for {formatTime(sendAt)}</p>}
           <Channel name="SMS" counts={status.sms} />
           <Channel name="Email" counts={status.email} />
+          {status.b.messages > 0 && (
+            <section aria-label="A/B test">
+              <h3 className="font-medium">A/B test</h3>
+              <ul className="mt-2 space-y-1 tabular-nums">
+                {(['a', 'b'] as const).map((variant) => (
+                  <li key={variant}>
+                    Version {variant.toUpperCase()}: {number.format(status[variant].sent)} of{' '}
+                    {number.format(status[variant].messages)} messages sent
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <p className="text-xs text-muted-foreground">
             Skipped: the person withdrew permission after the approval. Failed: the provider refused the message, or did not
             answer after several attempts. Canceled: stopped before it was sent, or while the provider's answer was missing. In

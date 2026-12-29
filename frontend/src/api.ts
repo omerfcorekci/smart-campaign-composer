@@ -26,7 +26,7 @@ export type ContentField = keyof Content
 export type Problem = { field: string; message: string }
 
 /** Says which text of a campaign is meant. */
-export type Version = { language: string }
+export type Version = { language: string; variant: 'A' | 'B' }
 
 export type Campaign = {
   id: number
@@ -74,7 +74,7 @@ export async function createCampaign(brief: string, rule: Rule): Promise<Campaig
   return response.json()
 }
 
-const textUrl = (id: number, { language }: Version) => `/api/campaigns/${id}/texts/${language}`
+const textUrl = (id: number, { language, variant }: Version) => `/api/campaigns/${id}/texts/${language}/${variant}`
 
 export async function saveContent(id: number, version: Version, content: Content): Promise<Content> {
   const response = await send('PUT', textUrl(id, version), content)
@@ -96,7 +96,9 @@ export async function cancelCampaign(id: number): Promise<void> {
 }
 
 export type ChannelCounts = { pending: number; sent: number; failed: number; skipped: number; canceled: number }
-export type DeliveryStatus = { sms: ChannelCounts; email: ChannelCounts }
+export type VariantCounts = { messages: number; sent: number }
+/** b has no messages when the campaign is not an A/B test. */
+export type DeliveryStatus = { sms: ChannelCounts; email: ChannelCounts; a: VariantCounts; b: VariantCounts }
 
 export const isFinished = (status: DeliveryStatus) => status.sms.pending === 0 && status.email.pending === 0
 

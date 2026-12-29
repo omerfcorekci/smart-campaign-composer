@@ -45,6 +45,8 @@ type ContentRequest struct {
 	// Original is the text of the campaign in another language, when there is
 	// one. The new text has to say the same.
 	Original *content.Content
+	// AlternativeTo is the other text of an A/B test, when this one is B.
+	AlternativeTo *content.Content
 	// Rule is the segment rule that selects the recipients.
 	Rule          json.RawMessage
 	LongestValues content.Lengths

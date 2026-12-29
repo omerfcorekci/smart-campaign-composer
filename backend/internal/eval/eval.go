@@ -3,6 +3,7 @@
 package eval
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -44,10 +45,15 @@ type Case struct {
 
 // TextCheck says what the text in one language must and must not contain.
 type TextCheck struct {
-	Language  string   `json:"language"`
-	Include   []string `json:"include"`
-	Exclude   []string `json:"exclude"`
-	RefusalOK bool     `json:"refusal_ok"`
+	// Name is set when a case has several texts in the same language.
+	Name     string `json:"name"`
+	Language string `json:"language"`
+	// Original and AlternativeTo are texts that this one has to follow.
+	Original      *content.Content `json:"original"`
+	AlternativeTo *content.Content `json:"alternative_to"`
+	Include       []string         `json:"include"`
+	Exclude       []string         `json:"exclude"`
+	RefusalOK     bool             `json:"refusal_ok"`
 }
 
 // Request is one question for the model.
@@ -100,7 +106,7 @@ func Requests(cases []Case) ([]Request, error) {
 
 		for _, text := range c.Texts {
 			request = Request{ID: textID(c, text), content: llm.ContentRequest{
-				Brief: c.Brief, Language: text.Language, Rule: rule(c.Accept[0]), LongestValues: longestValues,
+				Brief: c.Brief, Language: text.Language, Original: text.Original, AlternativeTo: text.AlternativeTo, Rule: rule(c.Accept[0]), LongestValues: longestValues,
 			}}
 			if request.Prompt, err = llm.NewContentPrompt(request.content); err != nil {
 				return nil, err
@@ -111,7 +117,9 @@ func Requests(cases []Case) ([]Request, error) {
 	return requests, nil
 }
 
-func textID(c Case, text TextCheck) string { return "content/" + c.ID + "/" + text.Language }
+func textID(c Case, text TextCheck) string {
+	return "content/" + c.ID + "/" + cmp.Or(text.Name, text.Language)
+}
 
 func rule(accepted [][]json.RawMessage) json.RawMessage {
 	groups := make([]map[string]any, len(accepted))
@@ -218,6 +226,9 @@ func (c TextCheck) problems(answer Answer) []string {
 		for _, problem := range invalid.Problems {
 			problems = append(problems, problem.Field+": "+problem.Message)
 		}
+	}
+	if a := c.AlternativeTo; a != nil && (text.SMS == a.SMS || text.EmailSubject == a.EmailSubject || text.EmailBody == a.EmailBody) {
+		problems = append(problems, "version B repeats a text of version A")
 	}
 	// Each channel has to carry the message alone, because many people get
 	// only one of them.

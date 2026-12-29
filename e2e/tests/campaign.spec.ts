@@ -57,6 +57,34 @@ test('a brief becomes approved messages that all arrive', async ({ page, request
   await expect(page.getByRole('link', { name: /Son 30 günde/ })).toContainText(`${people.sms + people.email} sent`)
 })
 
+test('an A/B test for later can be canceled before anything is sent', async ({ page, request }) => {
+  const delivered = async () => (await (await request.get(`${process.env.PROVIDER_URL}/stats`)).json()).sms.delivered
+  const before = await delivered()
+
+  await page.goto('/')
+  await button(page, 'Use the sample brief').click()
+  await button(page, 'Find audience').click()
+  await page.getByRole('checkbox', { name: /Test two versions/ }).check()
+  await button(page, 'Write messages').click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  const versionA = await sms(page).inputValue()
+  await button(page, 'Version B').click()
+  await expect(sms(page)).not.toHaveValue(versionA)
+
+  await page.getByRole('checkbox', { name: 'Send later' }).check()
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16)
+  await page.getByLabel('Send time').fill(tomorrow)
+  page.on('dialog', (dialog) => dialog.accept())
+  await button(page, 'Approve and schedule').click()
+  await expect(page.getByText(/^Scheduled for/)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'A/B test' })).toContainText(/Version B: 0 of [1-9]\d* messages sent/)
+
+  await button(page, 'Cancel campaign').click()
+  await expect(page.getByRole('region', { name: 'SMS delivery' }).getByRole('img', { name: /^0 sent, .* 0 waiting$/ })).toBeVisible()
+  await expect(button(page, 'Cancel campaign')).toBeHidden()
+  expect(await delivered()).toBe(before)
+})
+
 test('a text over the limit can be neither saved nor sent', async ({ page }) => {
   await writeMessagesForTheSampleBrief(page)
   await sms(page).fill('a'.repeat(161))

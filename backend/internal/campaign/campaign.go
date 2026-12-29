@@ -57,9 +57,13 @@ type Language struct {
 // Version says which text of a campaign is meant.
 type Version struct {
 	Language string `json:"language"`
+	// Variant is "A", or "B" for the second text of an A/B test.
+	Variant string `json:"variant"`
 }
 
-func (v Version) valid() bool { return slices.Contains(content.Languages, v.Language) }
+func (v Version) valid() bool {
+	return slices.Contains(content.Languages, v.Language) && (v.Variant == "A" || v.Variant == "B")
+}
 
 // Create stores a campaign without text. The rule comes from the browser, so it
 // is validated again.
@@ -162,16 +166,29 @@ func (s *Service) contentRequest(ctx context.Context, id int64, version Version)
 		return llm.ContentRequest{}, err
 	}
 
-	// Every language has to say the same, so the others follow the first text,
-	// with the edits that a person made to it.
 	texts, err := readTexts(ctx, s.db, id)
-	if err != nil {
-		return llm.ContentRequest{}, err
+	if err != nil || len(texts) == 0 {
+		return request, err
 	}
-	if len(texts) > 0 && texts[0].Version != version {
-		request.Original = &texts[0].Content
+	// Every language has to say the same, so the others follow the text in the
+	// first language, with the edits that a person made to it. In the first
+	// language, B is an alternative to A.
+	mainLanguage := texts[0].Language
+	if version.Language != mainLanguage {
+		request.Original = find(texts, Version{Language: mainLanguage, Variant: version.Variant})
+	} else if version.Variant == "B" {
+		request.AlternativeTo = find(texts, Version{Language: mainLanguage, Variant: "A"})
 	}
 	return request, nil
+}
+
+func find(texts []Text, version Version) *content.Content {
+	for _, text := range texts {
+		if text.Version == version {
+			return &text.Content
+		}
+	}
+	return nil
 }
 
 // tryWrite asks the model once. rejected says why its answer cannot be used;
@@ -222,11 +239,11 @@ func (s *Service) SaveContent(ctx context.Context, id int64, version Version, te
 func (s *Service) store(ctx context.Context, id int64, version Version, text content.Content) error {
 	// FOR SHARE waits for an approval that is just running, and then sees it.
 	result, err := s.db.Exec(ctx, `
-		INSERT INTO campaign_texts (campaign_id, language, sms, email_subject, email_body)
-		SELECT id, $2, $3, $4, $5 FROM campaigns WHERE id = $1 AND approved_at IS NULL FOR SHARE
-		ON CONFLICT (campaign_id, language) DO UPDATE
+		INSERT INTO campaign_texts (campaign_id, language, variant, sms, email_subject, email_body)
+		SELECT id, $2, $3, $4, $5, $6 FROM campaigns WHERE id = $1 AND approved_at IS NULL FOR SHARE
+		ON CONFLICT (campaign_id, language, variant) DO UPDATE
 		SET sms = excluded.sms, email_subject = excluded.email_subject, email_body = excluded.email_body, updated_at = now()`,
-		id, version.Language, text.SMS, text.EmailSubject, text.EmailBody)
+		id, version.Language, version.Variant, text.SMS, text.EmailSubject, text.EmailBody)
 	if err != nil {
 		return fmt.Errorf("store content: %w", err)
 	}
@@ -252,14 +269,14 @@ type Text struct {
 // readTexts returns the stored texts of a campaign, the original first.
 func readTexts(ctx context.Context, db querier, id int64) ([]Text, error) {
 	rows, err := db.Query(ctx, `
-		SELECT language, sms, email_subject, email_body
-		FROM campaign_texts WHERE campaign_id = $1 ORDER BY created_at, language`, id)
+		SELECT language, variant, sms, email_subject, email_body
+		FROM campaign_texts WHERE campaign_id = $1 ORDER BY created_at, language, variant`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read texts: %w", err)
 	}
 	texts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Text, error) {
 		var t Text
-		err := row.Scan(&t.Language, &t.SMS, &t.EmailSubject, &t.EmailBody)
+		err := row.Scan(&t.Language, &t.Variant, &t.SMS, &t.EmailSubject, &t.EmailBody)
 		return t, err
 	})
 	if err != nil {

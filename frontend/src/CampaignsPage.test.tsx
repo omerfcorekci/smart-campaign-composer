@@ -6,9 +6,10 @@ import { CampaignsPage } from './CampaignsPage'
 import { FakeEventSource } from './fakeEventSource'
 
 const counts = (sent: number, pending = 0): ChannelCounts => ({ sent, pending, failed: 0, skipped: 0, canceled: 0 })
+const variants = { a: { messages: 1, sent: 1 }, b: { messages: 0, sent: 0 } }
 const campaigns: ApprovedCampaign[] = [
-  { id: 8, brief: 'Yeni', approved_at: '2026-12-30T10:00:00Z', send_at: null, status: { sms: counts(1, 40), email: counts(2, 2) } },
-  { id: 7, brief: 'Eski', approved_at: '2026-12-29T10:00:00Z', send_at: null, status: { sms: counts(1000), email: counts(500) } },
+  { id: 8, brief: 'Yeni', approved_at: '2026-12-30T10:00:00Z', send_at: null, status: { sms: counts(1, 40), email: counts(2, 2), ...variants } },
+  { id: 7, brief: 'Eski', approved_at: '2026-12-29T10:00:00Z', send_at: null, status: { sms: counts(1000), email: counts(500), ...variants } },
 ]
 
 function renderPage(answer: () => Response, selectedId?: number) {

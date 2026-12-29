@@ -24,8 +24,8 @@ import (
 const rule = `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]}],"unsupported":[]}`
 
 var (
-	turkish = campaign.Version{Language: "tr"}
-	english = campaign.Version{Language: "en"}
+	turkish = campaign.Version{Language: "tr", Variant: "A"}
+	english = campaign.Version{Language: "en", Variant: "A"}
 )
 
 var good = content.Content{SMS: "Merhaba {{first_name}}", EmailSubject: "Konu", EmailBody: "Metin"}
@@ -92,7 +92,7 @@ func stored(t *testing.T, pool *pgxpool.Pool, id int64) *content.Content {
 	var text content.Content
 	err := pool.QueryRow(context.Background(), `
 		SELECT sms, email_subject, email_body FROM campaign_texts
-		WHERE campaign_id = $1 AND language = 'tr'`, id).Scan(&text.SMS, &text.EmailSubject, &text.EmailBody)
+		WHERE campaign_id = $1 AND language = 'tr' AND variant = 'A'`, id).Scan(&text.SMS, &text.EmailSubject, &text.EmailBody)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -280,11 +280,40 @@ func TestOtherLanguagesFollowTheOriginal(t *testing.T) {
 
 func TestUnknownLanguage(t *testing.T) {
 	service, _, id := setup(t, &scriptedLLM{})
-	klingon := campaign.Version{Language: "tlh"}
+	klingon := campaign.Version{Language: "tlh", Variant: "A"}
 	if err := service.SaveContent(context.Background(), id, klingon, good); !errors.Is(err, campaign.ErrNotFound) {
 		t.Errorf("save: err = %v, want ErrNotFound", err)
 	}
 	if _, err := service.WriteContent(context.Background(), id, klingon, nil); !errors.Is(err, campaign.ErrNotFound) {
 		t.Errorf("write: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestVariantsAndTranslationsFollowTheRightText(t *testing.T) {
+	answers := make([]string, 4)
+	for i := range answers {
+		answers[i] = encode(t, content.Content{SMS: string(rune('1' + i)), EmailSubject: "s", EmailBody: "b"})
+	}
+	client := &scriptedLLM{answers: answers}
+	service, _, id := setup(t, client)
+	for _, version := range []campaign.Version{turkish, {Language: "tr", Variant: "B"}, english, {Language: "en", Variant: "B"}} {
+		if _, err := service.WriteContent(context.Background(), id, version, func(content.Content) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each answer is numbered, so this shows which text a request started from.
+	source := func(text *content.Content) string {
+		if text == nil {
+			return "-"
+		}
+		return text.SMS
+	}
+	var got []string
+	for _, request := range client.requests {
+		got = append(got, request.Language+" original:"+source(request.Original)+" alternative:"+source(request.AlternativeTo))
+	}
+	want := []string{"tr original:- alternative:-", "tr original:- alternative:1", "en original:1 alternative:-", "en original:2 alternative:-"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

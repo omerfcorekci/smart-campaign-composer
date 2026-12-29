@@ -42,7 +42,7 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 	case errors.Is(err, campaign.ErrContentChanged):
 		return http.StatusConflict, errorBody{Error: "The stored text is not the one you approved, so nothing was sent. Save your text and approve it again."}
 	case errors.As(err, &missingText):
-		return http.StatusUnprocessableEntity, errorBody{Error: "Some people in this audience read another language. Write a text for: " + strings.Join(missingText.Languages, ", ") + "."}
+		return http.StatusUnprocessableEntity, errorBody{Error: "Some people in this audience would get no message. Write and save the text for: " + strings.TrimPrefix(missingText.Error(), "no text for: ") + "."}
 	case errors.Is(err, campaign.ErrSendTime):
 		return http.StatusUnprocessableEntity, errorBody{Error: "Choose a send time in the future, at most 90 days from now."}
 	case errors.Is(err, campaign.ErrNotApproved):

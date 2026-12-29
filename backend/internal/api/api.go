@@ -34,8 +34,8 @@ type Campaigns interface {
 func Register(mux *http.ServeMux, audiences Audiences, campaigns Campaigns) {
 	mux.HandleFunc("POST /audience-previews", previewAudience(audiences))
 	mux.HandleFunc("POST /campaigns", createCampaign(campaigns))
-	mux.HandleFunc("POST /campaigns/{id}/texts/{language}", writeContent(campaigns))
-	mux.HandleFunc("PUT /campaigns/{id}/texts/{language}", saveContent(campaigns))
+	mux.HandleFunc("POST /campaigns/{id}/texts/{language}/{variant}", writeContent(campaigns))
+	mux.HandleFunc("PUT /campaigns/{id}/texts/{language}/{variant}", saveContent(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/approval", approveCampaign(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/cancellation", cancelCampaign(campaigns))
 }
@@ -161,7 +161,7 @@ func cancelCampaign(campaigns Campaigns) http.HandlerFunc {
 
 // version reads which text a request is about. The service refuses unknown ones.
 func version(r *http.Request) campaign.Version {
-	return campaign.Version{Language: r.PathValue("language")}
+	return campaign.Version{Language: r.PathValue("language"), Variant: r.PathValue("variant")}
 }
 
 func campaignID(w http.ResponseWriter, r *http.Request) (id int64, ok bool) {

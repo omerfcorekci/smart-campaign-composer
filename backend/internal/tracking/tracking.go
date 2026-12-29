@@ -33,6 +33,16 @@ type Counts struct {
 type Status struct {
 	SMS   Counts `json:"sms"`
 	Email Counts `json:"email"`
+	// A and B compare the two halves of an A/B test. Without a test, everything
+	// is in A.
+	A Variant `json:"a"`
+	B Variant `json:"b"`
+}
+
+// Variant counts the messages with one of the two texts.
+type Variant struct {
+	Messages int `json:"messages"`
+	Sent     int `json:"sent"`
 }
 
 // Done reports whether every message has reached its final status.
@@ -65,7 +75,11 @@ const selectCampaigns = `
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'failed'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'skipped'),
-	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'canceled')
+	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'canceled'),
+	       count(*) FILTER (WHERE m.variant = 'A'),
+	       count(*) FILTER (WHERE m.variant = 'A' AND m.status = 'sent'),
+	       count(*) FILTER (WHERE m.variant = 'B'),
+	       count(*) FILTER (WHERE m.variant = 'B' AND m.status = 'sent')
 	FROM campaigns c JOIN messages m ON m.campaign_id = c.id`
 
 func scanCampaign(row pgx.CollectableRow) (Campaign, error) {
@@ -73,7 +87,8 @@ func scanCampaign(row pgx.CollectableRow) (Campaign, error) {
 	sms, email := &c.Status.SMS, &c.Status.Email
 	err := row.Scan(&c.ID, &c.Brief, &c.ApprovedAt, &c.SendAt,
 		&sms.Pending, &sms.Sent, &sms.Failed, &sms.Skipped, &sms.Canceled,
-		&email.Pending, &email.Sent, &email.Failed, &email.Skipped, &email.Canceled)
+		&email.Pending, &email.Sent, &email.Failed, &email.Skipped, &email.Canceled,
+		&c.Status.A.Messages, &c.Status.A.Sent, &c.Status.B.Messages, &c.Status.B.Sent)
 	return c, err
 }
 

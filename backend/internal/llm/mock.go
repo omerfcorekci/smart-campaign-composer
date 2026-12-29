@@ -84,7 +84,11 @@ func (m Mock) StreamContent(ctx context.Context, request ContentRequest, onChunk
 	if request.Language == "en" {
 		write = mockEnglish
 	}
-	answer, err := json.Marshal(write(strings.Contains(brief, "sepet"), percent))
+	text := write(strings.Contains(brief, "sepet"), percent)
+	if request.AlternativeTo != nil {
+		text = mockAlternative(*request.AlternativeTo)
+	}
+	answer, err := json.Marshal(text)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +136,17 @@ func mockEnglish(cart bool, percent string) content.Content {
 		SMS:          "Hello {{first_name}}! " + reminder + offer,
 		EmailSubject: "{{first_name}}, " + subject,
 		EmailBody:    "Hello {{first_name}},\n\n" + reminder + offer + "\n\nSee you soon!",
+	}
+}
+
+// mockAlternative only turns the sentences around, which is enough to tell the
+// two texts of an A/B test apart.
+func mockAlternative(a content.Content) content.Content {
+	greeting, rest, _ := strings.Cut(a.SMS, "! ")
+	return content.Content{
+		SMS:          rest + " " + greeting + ".",
+		EmailSubject: "✨ " + a.EmailSubject,
+		EmailBody:    rest + "\n\n" + a.EmailBody,
 	}
 }
 

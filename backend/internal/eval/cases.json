@@ -12,7 +12,12 @@
       ]
     ],
     "unsupported": false,
-    "texts": [{"language": "tr", "include": ["30"]}, {"language": "en", "include": ["30", "cart"], "exclude": ["indirim"]}]
+    "texts": [
+      {"language": "tr", "include": ["30"]},
+      {"language": "en", "include": ["30", "cart"], "exclude": ["indirim"]},
+      {"name": "en-from-an-edited-original", "language": "en", "original": {"sms": "Merhaba {{first_name}}, sepetindeki ürünler seni bekliyor! %40 indirimi kaçırma.", "email_subject": "{{first_name}}, %40 indirimin seni bekliyor", "email_body": "Merhaba {{first_name}},\n\nSepetinde ürünler kaldı. Alışverişini şimdi tamamlarsan %40 indirim senin.\n\nSevgiler"}, "include": ["40"], "exclude": ["30", "indirim"]},
+      {"name": "tr-variant-b", "language": "tr", "alternative_to": {"sms": "Merhaba {{first_name}}, sepetindeki ürünler seni bekliyor! %40 indirimi kaçırma.", "email_subject": "{{first_name}}, %40 indirimin seni bekliyor", "email_body": "Merhaba {{first_name}},\n\nSepetinde ürünler kaldı. Alışverişini şimdi tamamlarsan %40 indirim senin.\n\nSevgiler"}, "include": ["40"], "exclude": ["30"]}
+    ]
   },
   {
     "id": "two-cities",
