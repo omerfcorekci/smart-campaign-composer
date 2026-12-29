@@ -11,6 +11,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/tracking"
 )
 
 type errorBody struct {
@@ -31,7 +32,7 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 	switch {
 	case errors.Is(err, audience.ErrInvalidBrief):
 		return http.StatusBadRequest, errorBody{Error: "Write a brief of 1 to 2,000 characters."}
-	case errors.Is(err, campaign.ErrNotFound):
+	case errors.Is(err, campaign.ErrNotFound), errors.Is(err, tracking.ErrNotFound):
 		return http.StatusNotFound, errorBody{Error: "This campaign does not exist."}
 	case errors.Is(err, campaign.ErrApproved):
 		return http.StatusConflict, errorBody{Error: "This campaign is already approved, so its text cannot change."}

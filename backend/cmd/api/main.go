@@ -20,6 +20,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/database"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/llm"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/tracking"
 )
 
 func main() {
@@ -54,6 +55,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	api.Register(mux, audiences, campaign.NewService(pool, client, audiences, queue))
+	api.RegisterTracking(mux, tracking.NewService(pool), time.Second, ctx.Done())
 
 	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8080"), mux)
 }

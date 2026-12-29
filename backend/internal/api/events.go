@@ -31,3 +31,10 @@ func (s *eventStream) send(event string, data any) {
 	fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", event, encoded)
 	_ = http.NewResponseController(s.w).Flush()
 }
+
+// keepAlive writes a comment, which browsers ignore. It keeps proxies from
+// closing a quiet stream.
+func (s *eventStream) keepAlive() {
+	fmt.Fprint(s.w, ":\n\n")
+	_ = http.NewResponseController(s.w).Flush()
+}
