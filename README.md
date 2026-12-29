@@ -39,6 +39,8 @@ A brief becomes an audience in three steps, all in `api`:
 2. The backend accepts only known condition types, fields, and operators, and rejects everything else.
 3. The rule becomes a SQL filter made of fixed text and bound parameters, and the matching users are counted per channel permission.
 
+"Added to the cart but did not buy in the last 30 days" leaves out people who bought early in that period and then filled a cart again. The backend derives them from the validated rule as a separate segment, and the marketer picks which segment the campaign is for.
+
 The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 
 ## Limitations
@@ -56,5 +58,5 @@ Not built yet:
 Known limits of what exists:
 
 - A segment is a flat list of conditions that must all match, so "A or B" across different conditions cannot be expressed.
-- A rule can use the city, the number of cart additions or purchases, and the amount spent, over the last 1 to 365 days or all time.
+- A rule can use the city, the number of cart additions or purchases, carts left without a purchase, and the amount spent, over the last 1 to 365 days or all time.
 - The seed history ends on the day the database is created. If it gets old, `docker compose down -v` followed by `docker compose up` creates it again.

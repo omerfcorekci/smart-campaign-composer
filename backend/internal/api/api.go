@@ -17,7 +17,7 @@ const maxBodyBytes = 64 << 10
 
 // AudiencePreviewer proposes an audience for a brief.
 type AudiencePreviewer interface {
-	Preview(ctx context.Context, brief string) (audience.Preview, error)
+	Preview(ctx context.Context, brief string) ([]audience.Segment, error)
 }
 
 // Register adds the API routes to mux.
@@ -36,11 +36,11 @@ func previewAudience(audiences AudiencePreviewer) http.HandlerFunc {
 			return
 		}
 
-		preview, err := audiences.Preview(r.Context(), request.Brief)
+		segments, err := audiences.Preview(r.Context(), request.Brief)
 		var invalidRule *segment.InvalidError
 		switch {
 		case err == nil:
-			httpserver.WriteJSON(w, http.StatusOK, preview)
+			httpserver.WriteJSON(w, http.StatusOK, map[string]any{"segments": segments})
 		case errors.Is(err, audience.ErrInvalidBrief):
 			writeError(w, http.StatusBadRequest, "Write a brief of 1 to 2,000 characters.")
 		case errors.As(err, &invalidRule):

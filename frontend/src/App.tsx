@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { AudienceResult } from './AudienceResult'
-import { fetchReadiness, previewAudience } from './api'
+import { fetchReadiness, previewAudience, type Segment } from './api'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Textarea } from './components/ui/textarea'
@@ -13,7 +13,11 @@ const SAMPLE_BRIEF =
 
 export function App() {
   const [brief, setBrief] = useState('')
-  const audience = useMutation({ mutationFn: previewAudience })
+  const [selected, setSelected] = useState<Segment>()
+  const audience = useMutation({
+    mutationFn: previewAudience,
+    onSuccess: (segments) => setSelected(segments[0]),
+  })
   const readiness = useQuery({
     queryKey: ['readiness'],
     queryFn: fetchReadiness,
@@ -78,7 +82,9 @@ export function App() {
           {audience.error.message}
         </p>
       )}
-      {audience.data && <AudienceResult preview={audience.data} />}
+      {audience.data && selected && (
+        <AudienceResult segments={audience.data} selected={selected} onSelect={setSelected} />
+      )}
     </main>
   )
 }

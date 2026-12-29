@@ -37,8 +37,15 @@ func NewService(db *pgxpool.Pool, client llm.Client) *Service {
 	return &Service{db: db, llm: client}
 }
 
-// Preview is a validated segment rule and the number of people it reaches.
-type Preview struct {
+// Segment names.
+const (
+	Main          = "main"
+	EarlierBuyers = "earlier_buyers"
+)
+
+// Segment is a validated rule and the number of people it reaches.
+type Segment struct {
+	Name  string       `json:"name"`
 	Rule  segment.Rule `json:"rule"`
 	Reach Reach        `json:"reach"`
 }
@@ -51,31 +58,46 @@ type Reach struct {
 	Email   int `json:"email"`
 }
 
-// Preview proposes a segment for brief. It returns a *segment.InvalidError when
-// the model's answer does not pass validation.
-func (s *Service) Preview(ctx context.Context, brief string) (Preview, error) {
+// Preview proposes the main segment for brief. When the brief is about people
+// who left a cart without buying, those who bought earlier in the same period
+// follow as a separate segment, so the marketer decides about them.
+//
+// It returns a *segment.InvalidError when the model's answer does not pass
+// validation.
+func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) {
 	brief = strings.TrimSpace(brief)
 	if brief == "" || !utf8.ValidString(brief) || utf8.RuneCountInString(brief) > MaxBriefLength {
-		return Preview{}, ErrInvalidBrief
+		return nil, ErrInvalidBrief
 	}
 
 	cities, err := s.cities(ctx)
 	if err != nil {
-		return Preview{}, err
+		return nil, err
 	}
 	proposal, err := s.llm.ProposeSegment(ctx, llm.SegmentRequest{Brief: brief, Cities: cities})
 	if err != nil {
-		return Preview{}, fmt.Errorf("%w: %w", ErrLLM, err)
+		return nil, fmt.Errorf("%w: %w", ErrLLM, err)
 	}
 	rule, err := segment.Parse(proposal, cities)
 	if err != nil {
-		return Preview{}, err
+		return nil, err
 	}
 	reach, err := s.count(ctx, rule)
 	if err != nil {
-		return Preview{}, err
+		return nil, err
 	}
-	return Preview{Rule: rule, Reach: reach}, nil
+	segments := []Segment{{Name: Main, Rule: rule, Reach: reach}}
+
+	if earlier, ok := rule.EarlierBuyers(); ok {
+		reach, err := s.count(ctx, earlier)
+		if err != nil {
+			return nil, err
+		}
+		if reach.Matched > 0 {
+			segments = append(segments, Segment{Name: EarlierBuyers, Rule: earlier, Reach: reach})
+		}
+	}
+	return segments, nil
 }
 
 func (s *Service) cities(ctx context.Context) ([]string, error) {

@@ -22,6 +22,10 @@ const cases: [Condition, string][] = [
     { type: 'purchase_total', operator: 'at_least', amount: 1500, period: 'last_days', days: 90 },
     'Spent at least TRY 1,500 in the last 90 days',
   ],
+  [
+    { type: 'abandoned_cart', period: 'last_days', days: 30 },
+    'Has not bought anything since the last time they added a product to the cart in the last 30 days',
+  ],
 ]
 
 test.each(cases)('%j', (condition, expected) => {

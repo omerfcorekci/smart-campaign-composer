@@ -2,14 +2,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from '@/App'
-import type { AudiencePreview } from './api'
+import type { Segment } from './api'
 
-const preview: AudiencePreview = {
+const main: Segment = {
+  name: 'main',
   rule: {
     conditions: [{ type: 'city', operator: 'in', cities: ['İstanbul'] }],
     unsupported: ['yaşı 30 üstü'],
   },
   reach: { matched: 1256, sms: 870, email: 1001 },
+}
+
+const earlierBuyers: Segment = {
+  name: 'earlier_buyers',
+  rule: { conditions: [{ type: 'abandoned_cart', period: 'all_time' }], unsupported: [] },
+  reach: { matched: 42, sms: 30, email: 31 },
 }
 
 function renderApp(answers: { ready?: () => Response; preview?: () => Response }) {
@@ -52,7 +59,7 @@ test('shows when the backend cannot be reached', async () => {
 })
 
 test('shows the audience for a brief, then hides it when the brief changes', async () => {
-  const fetchMock = renderApp({ preview: () => Response.json(preview) })
+  const fetchMock = renderApp({ preview: () => Response.json({ segments: [main] }) })
   submitBrief('İstanbul’daki kullanıcılar')
 
   expect(await screen.findByText('1,256')).toBeTruthy()
@@ -63,6 +70,19 @@ test('shows the audience for a brief, then hides it when the brief changes', asy
 
   fireEvent.change(screen.getByLabelText('Campaign brief'), { target: { value: 'Ankara' } })
   expect(screen.queryByText('1,256')).toBeNull()
+})
+
+test('keeps earlier buyers apart until the marketer picks them', async () => {
+  renderApp({ preview: () => Response.json({ segments: [main, earlierBuyers] }) })
+  submitBrief('Sepetini terk edenler')
+
+  const mainOption = await screen.findByRole<HTMLInputElement>('radio', { name: /Main audience/ })
+  expect(mainOption.checked).toBe(true)
+  expect(screen.getByText('870')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('radio', { name: /Bought earlier/ }))
+  expect(screen.queryByText('870')).toBeNull()
+  expect(screen.getByText('30')).toBeTruthy()
 })
 
 test('shows the message from the API when the brief is rejected', async () => {

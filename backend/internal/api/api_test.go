@@ -13,9 +13,9 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
 
-type previewFunc func(brief string) (audience.Preview, error)
+type previewFunc func(brief string) ([]audience.Segment, error)
 
-func (f previewFunc) Preview(_ context.Context, brief string) (audience.Preview, error) {
+func (f previewFunc) Preview(_ context.Context, brief string) ([]audience.Segment, error) {
 	return f(brief)
 }
 
@@ -37,8 +37,8 @@ func TestPreviewAudience(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			Register(mux, previewFunc(func(string) (audience.Preview, error) {
-				return audience.Preview{Reach: audience.Reach{Matched: 3}}, tt.err
+			Register(mux, previewFunc(func(string) ([]audience.Segment, error) {
+				return []audience.Segment{{Name: audience.Main, Reach: audience.Reach{Matched: 3}}}, tt.err
 			}))
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/audience-previews", strings.NewReader(tt.body)))

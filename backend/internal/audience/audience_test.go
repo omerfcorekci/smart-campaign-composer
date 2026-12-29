@@ -3,6 +3,7 @@ package audience_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -40,6 +41,7 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 			('bought-long-ago','İstanbul', false, true),
 			('old-cart',       'İstanbul', true,  true),
 			('no-history',     'İstanbul', true,  true),
+			('bought-then-cart','İstanbul', true,  false),
 			('other-city',     'Ankara',   true,  true)
 		) AS v (name, city, sms, email);
 
@@ -55,6 +57,8 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 			('bought-long-ago', 'cart_add', NULL, 5),
 			('bought-long-ago', 'purchase', 900,  60),
 			('old-cart',        'cart_add', NULL, 31),
+			('bought-then-cart','purchase', 200,  20),
+			('bought-then-cart','cart_add', NULL, 3),
 			('other-city',      'cart_add', NULL, 5)
 		) AS v (name, type, amount, days_ago)
 		JOIN users u ON u.first_name = v.name`)
@@ -67,14 +71,22 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 func TestPreviewCountsTheSampleBrief(t *testing.T) {
 	service := audience.NewService(newDatabase(t), llm.Mock{})
 
-	preview, err := service.Preview(context.Background(), sampleBrief)
+	segments, err := service.Preview(context.Background(), sampleBrief)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// match-both, match-sms, match-none, and bought-long-ago.
-	want := audience.Reach{Matched: 4, SMS: 2, Email: 2}
-	if preview.Reach != want {
-		t.Errorf("reach = %+v, want %+v", preview.Reach, want)
+	got := map[string]audience.Reach{}
+	for _, segment := range segments {
+		got[segment.Name] = segment.Reach
+	}
+	want := map[string]audience.Reach{
+		// match-both, match-sms, match-none, and bought-long-ago.
+		audience.Main: {Matched: 4, SMS: 2, Email: 2},
+		// bought-then-cart. "bought" is in neither segment.
+		audience.EarlierBuyers: {Matched: 1, SMS: 1, Email: 0},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("reach = %+v, want %+v", got, want)
 	}
 }
 
@@ -84,24 +96,25 @@ func TestPreviewCountsEachCondition(t *testing.T) {
 		condition string
 		matched   int
 	}{
-		"everyone":            {`{"type":"all_users"}`, 8},
+		"everyone":            {`{"type":"all_users"}`, 9},
 		"in a city":           {`{"type":"city","operator":"in","cities":["Ankara"]}`, 1},
-		"outside a city":      {`{"type":"city","operator":"not_in","cities":["Ankara"]}`, 7},
+		"outside a city":      {`{"type":"city","operator":"not_in","cities":["Ankara"]}`, 8},
 		"two cart additions":  {`{"type":"event_count","event":"cart_add","operator":"at_least","count":2,"period":"all_time"}`, 1},
 		"never bought":        {`{"type":"event_count","event":"purchase","operator":"at_most","count":0,"period":"all_time"}`, 6},
 		"spent 500 in total":  {`{"type":"purchase_total","operator":"at_least","amount":500,"period":"all_time"}`, 1},
 		"spent 500 recently":  {`{"type":"purchase_total","operator":"at_least","amount":500,"period":"last_days","days":30}`, 0},
-		"spent little or not": {`{"type":"purchase_total","operator":"at_most","amount":300,"period":"all_time"}`, 7},
+		"spent little or not": {`{"type":"purchase_total","operator":"at_most","amount":300,"period":"all_time"}`, 8},
+		"left a cart":         {`{"type":"abandoned_cart","period":"last_days","days":30}`, 6},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			client := fixedLLM{answer: `{"conditions":[` + tt.condition + `],"unsupported":[]}`}
-			preview, err := audience.NewService(pool, client).Preview(context.Background(), "brief")
+			segments, err := audience.NewService(pool, client).Preview(context.Background(), "brief")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if preview.Reach.Matched != tt.matched {
-				t.Errorf("matched = %d, want %d", preview.Reach.Matched, tt.matched)
+			if len(segments) != 1 || segments[0].Reach.Matched != tt.matched {
+				t.Errorf("segments = %+v, want one with %d users", segments, tt.matched)
 			}
 		})
 	}

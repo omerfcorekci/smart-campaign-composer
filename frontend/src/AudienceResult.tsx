@@ -1,11 +1,22 @@
-import type { AudiencePreview } from './api'
+import type { Segment } from './api'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { describeCondition } from './describeCondition'
 
 const number = new Intl.NumberFormat('en')
 
-export function AudienceResult({ preview }: { preview: AudiencePreview }) {
-  const { rule, reach } = preview
+const segmentLabels: Record<Segment['name'], string> = {
+  main: 'Main audience',
+  earlier_buyers: 'Bought earlier in this period, then added to the cart again',
+}
+
+type Props = {
+  segments: Segment[]
+  selected: Segment
+  onSelect: (segment: Segment) => void
+}
+
+export function AudienceResult({ segments, selected, onSelect }: Props) {
+  const { rule, reach } = selected
   return (
     <Card>
       <CardHeader>
@@ -14,6 +25,32 @@ export function AudienceResult({ preview }: { preview: AudiencePreview }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
+        {segments.length > 1 && (
+          <fieldset>
+            <legend className="font-medium">Who should get this campaign?</legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {segments.map((segment) => (
+                <label
+                  key={segment.name}
+                  className="flex cursor-pointer items-start gap-2 rounded-lg border p-3 has-checked:border-primary"
+                >
+                  <input
+                    type="radio"
+                    name="segment"
+                    className="mt-1 accent-primary"
+                    checked={segment === selected}
+                    onChange={() => onSelect(segment)}
+                  />
+                  <span>
+                    {segmentLabels[segment.name]}
+                    <span className="block text-muted-foreground">{number.format(segment.reach.matched)} users</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
         <dl className="grid grid-cols-3 gap-4">
           <Count label="Matched" value={reach.matched} />
           <Count label="Can get SMS" value={reach.sms} />

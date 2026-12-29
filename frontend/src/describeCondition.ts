@@ -18,6 +18,8 @@ export function describeCondition(condition: Condition): string {
       const times = `${condition.count} ${condition.count === 1 ? 'time' : 'times'}`
       return `${added ? 'Added a product to the cart' : 'Bought something'} ${describeThreshold(condition.operator)} ${times} ${describePeriod(condition)}`
     }
+    case 'abandoned_cart':
+      return `Has not bought anything since the last time they added a product to the cart ${describePeriod(condition)}`
     case 'purchase_total':
       return `Spent ${describeThreshold(condition.operator)} ${lira.format(condition.amount)} ${describePeriod(condition)}`
   }
