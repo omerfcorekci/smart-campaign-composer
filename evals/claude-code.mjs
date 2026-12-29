@@ -42,10 +42,15 @@ async function ask({ system, input, schema }) {
   } catch (error) {
     return { error: `Claude Code failed: ${error.message}` }
   }
-  for (const model of Object.keys(output.modelUsage ?? {})) models.add(model)
-  if (output.stop_reason === 'refusal') return { refused: true }
-  if (output.is_error || !output.structured_output) return { error: `no structured answer: ${output.result ?? output.subtype}` }
-  return { text: JSON.stringify(output.structured_output) }
+  // Claude Code can bring in another model by itself, so note who answered what.
+  const used = Object.keys(output.modelUsage ?? {})
+  for (const name of used) models.add(name)
+  const model = used.join(', ')
+  if (output.stop_reason === 'refusal') return { model, refused: true }
+  if (output.is_error || !output.structured_output) {
+    return { model, error: `no structured answer: ${output.result ?? output.subtype}` }
+  }
+  return { model, text: JSON.stringify(output.structured_output) }
 }
 
 function runClaude(system, input, schema) {

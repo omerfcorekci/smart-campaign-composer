@@ -56,6 +56,8 @@ type Request struct {
 
 // Answer is the raw answer to one request, or the reason why there is none.
 type Answer struct {
+	// Model is set when it is known for each answer.
+	Model   string `json:"model,omitempty"`
 	Text    string `json:"text,omitempty"`
 	Refused bool   `json:"refused,omitempty"`
 	Error   string `json:"error,omitempty"`
