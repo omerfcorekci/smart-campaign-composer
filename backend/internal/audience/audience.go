@@ -65,9 +65,9 @@ type Reach struct {
 // It returns a *segment.InvalidError when the model's answer does not pass
 // validation.
 func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) {
-	brief = strings.TrimSpace(brief)
-	if brief == "" || !utf8.ValidString(brief) || utf8.RuneCountInString(brief) > MaxBriefLength {
-		return nil, ErrInvalidBrief
+	brief, err := CleanBrief(brief)
+	if err != nil {
+		return nil, err
 	}
 
 	cities, err := s.cities(ctx)
@@ -98,6 +98,24 @@ func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) 
 		}
 	}
 	return segments, nil
+}
+
+// CleanBrief trims a brief and checks its length.
+func CleanBrief(brief string) (string, error) {
+	brief = strings.TrimSpace(brief)
+	if brief == "" || !utf8.ValidString(brief) || utf8.RuneCountInString(brief) > MaxBriefLength {
+		return "", ErrInvalidBrief
+	}
+	return brief, nil
+}
+
+// ParseRule validates a rule that comes back from outside, such as the browser.
+func (s *Service) ParseRule(ctx context.Context, raw []byte) (segment.Rule, error) {
+	cities, err := s.cities(ctx)
+	if err != nil {
+		return segment.Rule{}, err
+	}
+	return segment.Parse(raw, cities)
 }
 
 func (s *Service) cities(ctx context.Context) ([]string, error) {
