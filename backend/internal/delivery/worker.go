@@ -31,6 +31,11 @@ const (
 	softStop = 8 * time.Second
 
 	workersPerChannel = 50
+
+	// Checks of canceled messages. With pauses of up to 30 seconds, they go on
+	// for more than an hour when the provider cannot be reached.
+	voidWorkers     = 10
+	maxVoidAttempts = 150
 )
 
 // Worker sends one message per job.
@@ -53,7 +58,9 @@ func newQueue(db *pgxpool.Pool, provider *Client, firstRetry time.Duration) (*ri
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &Worker{db: db, limiter: NewLimiter(db), provider: provider, firstRetry: firstRetry})
 
-	queues := map[string]river.QueueConfig{}
+	river.AddWorker(workers, &VoidWorker{db: db, provider: provider})
+
+	queues := map[string]river.QueueConfig{cancelQueue: {MaxWorkers: voidWorkers}}
 	for _, channel := range Channels {
 		queues[channel] = river.QueueConfig{MaxWorkers: workersPerChannel}
 	}
@@ -77,22 +84,24 @@ func (w *Worker) NextRetry(job *river.Job[SendArgs]) time.Time {
 // Work implements river.Worker.
 func (w *Worker) Work(ctx context.Context, job *river.Job[SendArgs]) error {
 	// A finished or canceled message must not use up a slot.
-	if done, err := w.done(ctx, job.Args.MessageID); err != nil {
+	if open, err := w.isOpen(ctx, job.Args.MessageID); err != nil {
 		return w.stopped(ctx, err)
-	} else if done {
+	} else if !open {
 		return nil
 	}
-	message, err := w.prepare(ctx, job)
+	message, ready, err := w.prepare(ctx, job)
 	var paused *PausedError
 	switch {
 	case errors.As(err, &paused):
 		return river.JobSnooze(paused.For)
 	case err != nil:
 		return w.stopped(ctx, err)
-	case message.status != "pending":
+	case !message.open():
 		return nil // An earlier run finished it, or it was canceled meanwhile.
 	case !message.consent:
-		return w.finish(ctx, job, "skipped", "", "The person withdrew permission for this channel.")
+		return w.settle(ctx, job, message, "skipped", "The person withdrew permission for this channel.")
+	case !ready:
+		return w.settle(ctx, job, message, "failed", "Gave up after several attempts.")
 	}
 
 	providerID, err := w.provider.Send(ctx, message.key, message.text)
@@ -100,58 +109,88 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[SendArgs]) error {
 	var rejected *RejectedError
 	switch {
 	case err == nil:
-		return w.finish(ctx, job, "sent", providerID, "")
+		return finish(ctx, w.db, job, job.Args.MessageID, "sent", providerID, "")
 	case errors.As(err, &limited):
 		slog.Warn("rate limited by the provider", "channel", job.Queue, "retry_after", limited.RetryAfter)
 		if err := w.limiter.Pause(ctx, job.Queue, limited.RetryAfter); err != nil {
 			return err
 		}
+		if message.status == "pending" {
+			// This was its first request, and the provider did not take it.
+			if err := w.putBack(ctx, job.Args.MessageID); err != nil {
+				return err
+			}
+		}
 		return river.JobSnooze(limited.RetryAfter)
 	case errors.As(err, &rejected):
-		return w.finish(ctx, job, "failed", "", err.Error())
-	case job.Attempt >= maxAttempts:
-		return w.finish(ctx, job, "failed", "", "Gave up after several attempts. The last one may have been delivered: "+err.Error())
+		return finish(ctx, w.db, job, job.Args.MessageID, "failed", "", err.Error())
 	}
 	if noteErr := w.noteFailure(ctx, job, err); noteErr != nil {
 		slog.Error("store a failed attempt", "message_id", job.Args.MessageID, "error", noteErr)
 	}
+	if job.Attempt >= maxAttempts && ctx.Err() == nil {
+		message.status = "sending"
+		return w.settle(ctx, job, message, "failed", "Gave up after several attempts: "+err.Error())
+	}
 	return w.stopped(ctx, err)
 }
 
-func (w *Worker) done(ctx context.Context, id int64) (done bool, err error) {
-	err = w.db.QueryRow(ctx, "SELECT status <> 'pending' FROM messages WHERE id = $1", id).Scan(&done)
-	return done, wrap(fmt.Sprintf("read message %d", id), err)
+func (w *Worker) isOpen(ctx context.Context, id int64) (open bool, err error) {
+	err = w.db.QueryRow(ctx, "SELECT status IN ('pending', 'sending') FROM messages WHERE id = $1", id).Scan(&open)
+	return open, wrap(fmt.Sprintf("read message %d", id), err)
 }
 
-type pendingMessage struct {
+type openMessage struct {
+	// status is "pending" when the provider has never heard of the message.
 	status  string
 	consent bool
 	key     string
 	text    mockprovider.Message
 }
 
+func (m openMessage) open() bool { return m.status == "pending" || m.status == "sending" }
+
 // prepare waits for the message's turn and reads it, including the consent at
 // this moment. Reading comes last, so a permission that was withdrawn while the
 // job waited still counts.
-func (w *Worker) prepare(ctx context.Context, job *river.Job[SendArgs]) (pendingMessage, error) {
+//
+// When ready is true, the message is marked as "sending" and can go out now.
+func (w *Worker) prepare(ctx context.Context, job *river.Job[SendArgs]) (message openMessage, ready bool, err error) {
 	for {
 		slot, err := w.limiter.Acquire(ctx, job.Queue)
 		if err != nil {
-			return pendingMessage{}, err
+			return openMessage{}, false, err
 		}
 		message, paused, err := w.read(ctx, job.Args.MessageID)
 		if err != nil {
-			return pendingMessage{}, err
+			return openMessage{}, false, err
 		}
-		// Another worker may have paused the channel while this one waited, and
-		// a slow query may have used up the slot. Then it is not our turn.
-		if !paused && !slot.Expired() {
-			return message, nil
+		if paused {
+			continue // Another worker paused the channel while this one waited.
+		}
+		if !message.open() || !message.consent || job.Attempt > maxAttempts {
+			return message, false, nil
+		}
+		// From here on a cancellation has to ask the provider. If it came first,
+		// nothing is marked, and nothing may be sent.
+		result, err := w.db.Exec(ctx, `
+			UPDATE messages SET status = 'sending', updated_at = now()
+			WHERE id = $1 AND status IN ('pending', 'sending')`, job.Args.MessageID)
+		if err != nil {
+			return openMessage{}, false, wrap(fmt.Sprintf("start message %d", job.Args.MessageID), err)
+		}
+		if result.RowsAffected() == 0 {
+			message.status = "canceled"
+			return message, false, nil
+		}
+		// Slow queries may have used up the slot. Then it is not our turn.
+		if !slot.Expired() {
+			return message, true, nil
 		}
 	}
 }
 
-func (w *Worker) read(ctx context.Context, id int64) (message pendingMessage, paused bool, err error) {
+func (w *Worker) read(ctx context.Context, id int64) (message openMessage, paused bool, err error) {
 	text := &message.text
 	err = w.db.QueryRow(ctx, `
 		SELECT m.status, m.idempotency_key::text, m.channel, m.recipient, m.subject, m.body,
@@ -165,27 +204,26 @@ func (w *Worker) read(ctx context.Context, id int64) (message pendingMessage, pa
 	return message, paused, wrap(fmt.Sprintf("read message %d", id), err)
 }
 
-// finish stores the final status and completes the job in one transaction. It
-// also runs when the job's time is up: the provider has already answered, and
-// losing that answer would only cause another attempt.
-func (w *Worker) finish(ctx context.Context, job *river.Job[SendArgs], status, providerID, reason string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	err := pgx.BeginFunc(ctx, w.db, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			UPDATE messages
-			SET status = $2, provider_id = nullif($3, ''), last_error = nullif($4, ''),
-			    attempts = $5, updated_at = now()
-			-- A cancellation that came after the request did not stop it.
-			WHERE id = $1 AND (status = 'pending' OR (status = 'canceled' AND $2 = 'sent'))`,
-			job.Args.MessageID, status, providerID, reason, job.Attempt)
-		if err != nil {
-			return err
-		}
-		_, err = river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
-		return err
-	})
-	return wrap(fmt.Sprintf("finish message %d", job.Args.MessageID), err)
+// settle ends a message that should not be sent any more. If the provider may
+// have it from an earlier attempt, it is asked first, so the final status is
+// certain. If the provider cannot be asked now, the job tries again later.
+func (w *Worker) settle(ctx context.Context, job *river.Job[SendArgs], message openMessage, status, reason string) error {
+	if message.status == "pending" {
+		return finish(ctx, w.db, job, job.Args.MessageID, status, "", reason)
+	}
+	voided, err := w.provider.Void(ctx, message.key)
+	if err != nil {
+		return w.stopped(ctx, err)
+	}
+	if voided.Delivered {
+		return finish(ctx, w.db, job, job.Args.MessageID, "sent", voided.ID, "")
+	}
+	return finish(ctx, w.db, job, job.Args.MessageID, status, "", reason)
+}
+
+func (w *Worker) putBack(ctx context.Context, id int64) error {
+	_, err := w.db.Exec(ctx, "UPDATE messages SET status = 'pending' WHERE id = $1 AND status = 'sending'", id)
+	return wrap(fmt.Sprintf("put message %d back", id), err)
 }
 
 func (w *Worker) noteFailure(ctx context.Context, job *river.Job[SendArgs], cause error) error {
@@ -193,8 +231,7 @@ func (w *Worker) noteFailure(ctx context.Context, job *river.Job[SendArgs], caus
 	defer cancel()
 	_, err := w.db.Exec(ctx, `
 		UPDATE messages SET attempts = $2, last_error = $3, updated_at = now()
-		-- Also when it was canceled meanwhile: it may have been delivered.
-		WHERE id = $1 AND status IN ('pending', 'canceled')`, job.Args.MessageID, job.Attempt, cause.Error())
+		WHERE id = $1 AND status = 'sending'`, job.Args.MessageID, job.Attempt, cause.Error())
 	return err
 }
 
@@ -205,4 +242,62 @@ func (w *Worker) stopped(ctx context.Context, err error) error {
 		return river.JobSnooze(0)
 	}
 	return err
+}
+
+// VoidWorker finishes the messages that were on the way when their campaign was
+// canceled.
+type VoidWorker struct {
+	river.WorkerDefaults[VoidArgs]
+	db       *pgxpool.Pool
+	provider *Client
+}
+
+// NextRetry implements river.Worker. A person is waiting for the answer, so the
+// pauses stay short.
+func (w *VoidWorker) NextRetry(job *river.Job[VoidArgs]) time.Time {
+	return time.Now().Add(min(time.Duration(job.Attempt)*time.Second, 30*time.Second))
+}
+
+// Work implements river.Worker.
+func (w *VoidWorker) Work(ctx context.Context, job *river.Job[VoidArgs]) error {
+	id := job.Args.MessageID
+	var status, key string
+	err := w.db.QueryRow(ctx, "SELECT status, idempotency_key::text FROM messages WHERE id = $1", id).Scan(&status, &key)
+	if err != nil {
+		return wrap(fmt.Sprintf("read message %d", id), err)
+	}
+	if status != "canceling" {
+		return nil // The answer to its request arrived in the meantime.
+	}
+	voided, err := w.provider.Void(ctx, key)
+	if err != nil {
+		return err
+	}
+	if voided.Delivered {
+		return finish(ctx, w.db, job, id, "sent", voided.ID, "")
+	}
+	return finish(ctx, w.db, job, id, "canceled", "", "")
+}
+
+// finish stores the final status and completes the job in one transaction. It
+// also runs when the job's time is up: the provider has already answered, and
+// losing that answer would only cause another attempt.
+func finish[T river.JobArgs](ctx context.Context, db *pgxpool.Pool, job *river.Job[T], id int64, status, providerID, reason string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE messages
+			SET status = $2, provider_id = nullif($3, ''), last_error = nullif($4, ''),
+			    attempts = greatest(attempts, CASE WHEN $5 = 'send_message' THEN $6 ELSE 0 END), updated_at = now()
+			-- During a cancellation, only the provider's word counts.
+			WHERE id = $1 AND (status IN ('pending', 'sending') OR (status = 'canceling' AND $2 IN ('sent', 'canceled')))`,
+			id, status, providerID, reason, job.Kind, min(job.Attempt, maxAttempts))
+		if err != nil {
+			return err
+		}
+		_, err = river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	})
+	return wrap(fmt.Sprintf("finish message %d", id), err)
 }

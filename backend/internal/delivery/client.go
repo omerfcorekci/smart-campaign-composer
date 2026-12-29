@@ -117,6 +117,27 @@ func (c *Client) Send(ctx context.Context, key string, message mockprovider.Mess
 	return accepted.ID, nil
 }
 
+// Void makes the provider forget a message for good. When it was already
+// delivered, the answer says so. After Void there is no doubt left about a
+// message whose answers were lost.
+func (c *Client) Void(ctx context.Context, key string) (mockprovider.Voided, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/messages/void", nil)
+	if err != nil {
+		return mockprovider.Voided{}, fmt.Errorf("build request: %w", err)
+	}
+	request.Header.Set("Idempotency-Key", key)
+	response, err := c.http.Do(request)
+	if err != nil {
+		return mockprovider.Voided{}, fmt.Errorf("void message: %w", err)
+	}
+	defer response.Body.Close()
+	var voided mockprovider.Voided
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<10)).Decode(&voided); err != nil || response.StatusCode != http.StatusOK {
+		return mockprovider.Voided{}, fmt.Errorf("void message: provider answered %d", response.StatusCode)
+	}
+	return voided, nil
+}
+
 // retryAfter reads the header in both of its formats: seconds, or an HTTP date.
 func retryAfter(header http.Header) time.Duration {
 	value := header.Get("Retry-After")

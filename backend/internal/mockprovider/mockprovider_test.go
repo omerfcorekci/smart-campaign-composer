@@ -28,8 +28,10 @@ func start(t *testing.T, outcomes ...Outcome) (*Server, string) {
 	return server, httpServer.URL
 }
 
-func post(url, key, body string) (*http.Response, error) {
-	request, err := http.NewRequest(http.MethodPost, url+"/messages", strings.NewReader(body))
+func post(url, key, body string) (*http.Response, error) { return postTo(url+"/messages", key, body) }
+
+func postTo(url, key, body string) (*http.Response, error) {
+	request, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -129,5 +131,32 @@ func TestInvalidMessagesAreRejected(t *testing.T) {
 				t.Errorf("response = %v, err = %v; want 400", response, err)
 			}
 		})
+	}
+}
+
+func TestVoidedKeyIsNeverDelivered(t *testing.T) {
+	server, url := start(t, Outcome{Delay: 200 * time.Millisecond})
+	// The request is on the way when the key is voided.
+	answer := make(chan int)
+	go func() {
+		response, err := post(url, "a", sms)
+		if err != nil {
+			t.Error(err)
+			answer <- 0
+			return
+		}
+		answer <- response.StatusCode
+	}()
+	for server.Stats()["sms"].Requests == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := postTo(url+"/messages/void", "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if status := <-answer; status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+	if got := server.Stats()["sms"].Delivered; got != 0 {
+		t.Errorf("%d deliveries, want 0", got)
 	}
 }

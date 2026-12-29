@@ -94,6 +94,7 @@ type Server struct {
 
 	mu        sync.Mutex
 	delivered map[string]string      // idempotency key to provider message ID
+	voided    map[string]bool        // idempotency keys that must not be delivered
 	texts     map[Message]bool       // everything that was delivered
 	stats     map[string]*Stats      // by channel
 	recent    map[string][]time.Time // requests of the last second, by channel
@@ -104,6 +105,7 @@ func New(choose func() Outcome) *Server {
 	return &Server{
 		choose:    choose,
 		delivered: map[string]string{},
+		voided:    map[string]bool{},
 		texts:     map[Message]bool{},
 		stats:     map[string]*Stats{"sms": {}, "email": {}},
 		recent:    map[string][]time.Time{},
@@ -119,6 +121,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 		httpserver.WriteJSON(w, http.StatusOK, s.Stats())
 	})
 	mux.HandleFunc("POST /messages", s.receive)
+	mux.HandleFunc("POST /messages/void", s.void)
 }
 
 // Stats returns the traffic so far, by channel.
@@ -163,7 +166,12 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request) {
 		s.deliver(key, message)
 		panic(http.ErrAbortHandler) // closes the connection without an answer
 	default:
-		httpserver.WriteJSON(w, http.StatusAccepted, map[string]string{"id": s.deliver(key, message)})
+		id, ok := s.deliver(key, message)
+		if !ok {
+			httpserver.WriteJSON(w, http.StatusConflict, map[string]string{"error": "this message was voided"})
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusAccepted, map[string]string{"id": id})
 	}
 }
 
@@ -205,21 +213,50 @@ func (s *Server) withinLimit(channel string) bool {
 	return len(recent) <= limitPerSecond
 }
 
-// deliver hands a message over once per key and returns its ID.
-func (s *Server) deliver(key string, message Message) string {
+// Voided is the answer to POST /messages/void.
+type Voided struct {
+	// Delivered says that the message got through before it could be voided.
+	Delivered bool   `json:"delivered"`
+	ID        string `json:"id,omitempty"`
+}
+
+// void makes sure that a key is never delivered from now on, also when its
+// request is still on the way. If it is too late for that, the answer says so.
+// Asking again gives the same answer.
+func (s *Server) void(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		httpserver.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "no idempotency key"})
+		return
+	}
+	s.mu.Lock()
+	id, delivered := s.delivered[key]
+	if !delivered {
+		s.voided[key] = true
+	}
+	s.mu.Unlock()
+	httpserver.WriteJSON(w, http.StatusOK, Voided{Delivered: delivered, ID: id})
+}
+
+// deliver hands a message over once per key and returns its ID. ok is false for
+// a voided key.
+func (s *Server) deliver(key string, message Message) (id string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.voided[key] {
+		return "", false
+	}
 	stats := s.stats[message.Channel]
 	if id, done := s.delivered[key]; done {
 		stats.Repeated++
-		return id
+		return id, true
 	}
 	if s.texts[message] {
 		stats.SameText++
 	}
 	s.texts[message] = true
 	stats.Delivered++
-	id := "mock-" + strconv.Itoa(len(s.delivered)+1)
+	id = "mock-" + strconv.Itoa(len(s.delivered)+1)
 	s.delivered[key] = id
-	return id
+	return id, true
 }
