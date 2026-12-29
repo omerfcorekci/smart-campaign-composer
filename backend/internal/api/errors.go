@@ -10,6 +10,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/llm"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/tracking"
 )
@@ -48,6 +49,9 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 	case errors.Is(err, context.Canceled):
 		// The browser is gone, so nobody reads this answer.
 		return http.StatusServiceUnavailable, errorBody{Error: "The request was cancelled."}
+	case errors.Is(err, llm.ErrRefused):
+		slog.WarnContext(r.Context(), "language model refused", "path", r.URL.Path)
+		return http.StatusUnprocessableEntity, errorBody{Error: "The language model declined to work on this brief. Change the brief and try again."}
 	case errors.Is(err, audience.ErrLLM):
 		slog.ErrorContext(r.Context(), "language model failed", "path", r.URL.Path, "error", err)
 		return http.StatusBadGateway, errorBody{Error: "The language model is not available. Try again in a moment."}

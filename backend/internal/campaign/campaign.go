@@ -78,9 +78,9 @@ func (s *Service) Create(ctx context.Context, brief string, rawRule []byte) (Cam
 // When the text still breaks a rule after one correction, nothing is stored.
 // The text is returned with a *content.InvalidError, so a person can fix it.
 func (s *Service) WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error) {
-	var brief string
+	var request llm.ContentRequest
 	var approved bool
-	err := s.db.QueryRow(ctx, "SELECT brief, approved_at IS NOT NULL FROM campaigns WHERE id = $1", id).Scan(&brief, &approved)
+	err := s.db.QueryRow(ctx, "SELECT brief, rule, approved_at IS NOT NULL FROM campaigns WHERE id = $1", id).Scan(&request.Brief, &request.Rule, &approved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return content.Content{}, ErrNotFound
 	}
@@ -95,7 +95,8 @@ func (s *Service) WriteContent(ctx context.Context, id int64, onDraft func(conte
 		return content.Content{}, err
 	}
 
-	request := llm.ContentRequest{Brief: brief}
+	request.LongestValues = longest
+
 	var text content.Content
 	var rejected error
 	for range maxAttempts {
@@ -106,7 +107,8 @@ func (s *Service) WriteContent(ctx context.Context, id int64, onDraft func(conte
 		if rejected == nil {
 			return text, s.store(ctx, id, text)
 		}
-		request.Problems = problems(rejected)
+		previous := text // text changes with the next answer
+		request.PreviousAnswer, request.Problems = &previous, problems(rejected)
 	}
 	return text, rejected
 }

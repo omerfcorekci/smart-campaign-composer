@@ -29,6 +29,10 @@ type InvalidError struct{ Reason string }
 
 func (e *InvalidError) Error() string { return "invalid segment rule: " + e.Reason }
 
+// ErrNoConditions is an InvalidError for a rule without conditions. That is how
+// the model says that a brief names no audience, so asking again is pointless.
+var ErrNoConditions = &InvalidError{Reason: "it has no conditions"}
+
 func invalid(format string, args ...any) error {
 	return &InvalidError{Reason: fmt.Sprintf(format, args...)}
 }
@@ -102,7 +106,7 @@ func Parse(raw []byte, cities []string) (Rule, error) {
 		return Rule{}, err
 	}
 	if len(envelope.Conditions) == 0 {
-		return Rule{}, invalid("it has no conditions")
+		return Rule{}, ErrNoConditions
 	}
 	if len(envelope.Conditions) > maxConditions {
 		return Rule{}, invalid("it has more than %d conditions", maxConditions)

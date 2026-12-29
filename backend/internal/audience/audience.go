@@ -16,6 +16,10 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
 
+// maxAttempts allows one correction when the model breaks a rule. Network errors
+// are not counted here: the LLM client repeats those requests itself.
+const maxAttempts = 2
+
 // MaxBriefLength is the longest accepted brief, in characters.
 const MaxBriefLength = 2000
 
@@ -74,11 +78,7 @@ func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) 
 	if err != nil {
 		return nil, err
 	}
-	proposal, err := s.llm.ProposeSegment(ctx, llm.SegmentRequest{Brief: brief, Cities: cities})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrLLM, err)
-	}
-	rule, err := segment.Parse(proposal, cities)
+	rule, err := s.propose(ctx, brief, cities)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +98,23 @@ func (s *Service) Preview(ctx context.Context, brief string) ([]Segment, error) 
 		}
 	}
 	return segments, nil
+}
+
+// propose asks the model for a rule. A rejected answer gets one correction.
+func (s *Service) propose(ctx context.Context, brief string, cities []string) (segment.Rule, error) {
+	request := llm.SegmentRequest{Brief: brief, Cities: cities}
+	for attempt := 1; ; attempt++ {
+		answer, err := s.llm.ProposeSegment(ctx, request)
+		if err != nil {
+			return segment.Rule{}, fmt.Errorf("%w: %w", ErrLLM, err)
+		}
+		rule, err := segment.Parse(answer, cities)
+		var rejected *segment.InvalidError
+		if attempt == maxAttempts || !errors.As(err, &rejected) || errors.Is(err, segment.ErrNoConditions) {
+			return rule, err
+		}
+		request.PreviousAnswer, request.Problem = string(answer), rejected.Reason
+	}
 }
 
 // CleanBrief trims a brief and checks its length.

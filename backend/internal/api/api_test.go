@@ -12,6 +12,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/llm"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
 
@@ -89,6 +90,7 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 		"nobody to reach":  {campaign.ErrNoRecipients, 422, "nothing to send"},
 		"invalid rule":     {&segment.InvalidError{Reason: "secret detail"}, 422, "more clearly"},
 		"invalid content":  {&content.InvalidError{Problems: []content.Problem{{Field: "sms", Message: "Too long."}}}, 422, `"field":"sms"`},
+		"model refusal":    {fmt.Errorf("%w: %w", audience.ErrLLM, llm.ErrRefused), 422, "declined"},
 		"model failure":    {fmt.Errorf("%w: secret detail", audience.ErrLLM), 502, "not available"},
 		"database failure": {errors.New("secret detail"), 500, "went wrong"},
 	}

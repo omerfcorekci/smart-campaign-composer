@@ -144,7 +144,8 @@ func TestWriteContentAsksForOneCorrection(t *testing.T) {
 		t.Errorf("stored %+v, want the corrected text", got)
 	}
 	if len(client.requests) != 2 || len(client.requests[0].Problems) != 0 ||
-		len(client.requests[1].Problems) != 1 || client.requests[1].Problems[0].Field != "sms" {
+		len(client.requests[1].Problems) != 1 || client.requests[1].Problems[0].Field != "sms" ||
+		*client.requests[1].PreviousAnswer != long || client.requests[0].LongestValues["first_name"] != 10 {
 		t.Errorf("requests = %+v, want a second one that names the SMS problem", client.requests)
 	}
 }

@@ -166,3 +166,46 @@ func TestPreviewReportsLLMFailure(t *testing.T) {
 		t.Errorf("err = %v, want ErrLLM", err)
 	}
 }
+
+// scriptedLLM gives one prepared answer per call and records the requests.
+type scriptedLLM struct {
+	fixedLLM
+	answers  []string
+	requests []llm.SegmentRequest
+}
+
+func (s *scriptedLLM) ProposeSegment(_ context.Context, request llm.SegmentRequest) ([]byte, error) {
+	s.requests = append(s.requests, request)
+	return []byte(s.answers[len(s.requests)-1]), nil
+}
+
+func TestPreviewAsksForOneCorrection(t *testing.T) {
+	const (
+		valid   = `{"conditions":[{"type":"city","operator":"in","cities":["Ankara"]}],"unsupported":[]}`
+		invalid = `{"conditions":[{"type":"city","operator":"in","cities":["Atlantis"]}],"unsupported":[]}`
+		empty   = `{"conditions":[],"unsupported":[]}`
+	)
+	pool := newDatabase(t)
+	tests := map[string]struct {
+		answers  []string
+		requests int
+		ok       bool
+	}{
+		"right at once":             {[]string{valid}, 1, true},
+		"corrected":                 {[]string{invalid, valid}, 2, true},
+		"wrong twice":               {[]string{invalid, invalid}, 2, false},
+		"the brief has no audience": {[]string{empty}, 1, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			client := &scriptedLLM{answers: tt.answers}
+			_, err := audience.NewService(pool, client).Preview(context.Background(), "brief")
+			if (err == nil) != tt.ok || len(client.requests) != tt.requests {
+				t.Errorf("err = %v after %d requests, want ok = %v after %d", err, len(client.requests), tt.ok, tt.requests)
+			}
+			if tt.requests == 2 && (client.requests[1].PreviousAnswer != invalid || !strings.Contains(client.requests[1].Problem, "Atlantis")) {
+				t.Errorf("second request = %+v, want the answer and its problem", client.requests[1])
+			}
+		})
+	}
+}

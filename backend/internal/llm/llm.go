@@ -3,9 +3,15 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
 )
+
+// ErrRefused means the model declined to work on a brief.
+var ErrRefused = errors.New("the language model declined the brief")
 
 // Client proposes parts of a campaign from a marketer's brief.
 //
@@ -26,12 +32,27 @@ type SegmentRequest struct {
 	Brief string
 	// Cities holds the city names that the rule may use.
 	Cities []string
+	// PreviousAnswer and Problem are set when an answer was rejected.
+	PreviousAnswer string
+	Problem        string
 }
 
 // ContentRequest is the input for campaign text.
 type ContentRequest struct {
 	Brief string
-	// Problems says why the previous answer was rejected. It is empty on the
-	// first try.
-	Problems []content.Problem
+	// Rule is the segment rule that selects the recipients.
+	Rule          json.RawMessage
+	LongestValues content.Lengths
+	// PreviousAnswer and Problems are set when an answer was rejected.
+	PreviousAnswer *content.Content
+	Problems       []content.Problem
+}
+
+// New returns the Claude API when there is a key, and the mock otherwise. The
+// name says which one it is.
+func New(apiKey, model string) (client Client, name string) {
+	if apiKey == "" {
+		return Mock{ChunkDelay: 15 * time.Millisecond}, "mock"
+	}
+	return NewClaude(apiKey, model), model
 }
