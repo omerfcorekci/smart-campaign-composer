@@ -178,3 +178,44 @@ What changed my mind is that River runs on PostgreSQL and lets me add the send j
 With a mock database, I would define the behavior of transactions, row locks, and unique constraints myself, so the tests could pass even if one of my assumptions was wrong.
 
 That is why I preferred a real PostgreSQL, especially for the integration tests about concurrency and data consistency. I saw the somewhat longer test runs as an acceptable cost for catching this kind of error.
+
+## 13. The audience of a scheduled campaign is fixed at the approval
+
+**Date:** 2026-12-30
+
+**Context:** Between the approval and the send time, people can buy something, move, or sign up, so the same rule could select other people later.
+
+**Choice:** The approval fixes the list of recipients. Only permissions are checked again when a message is sent.
+
+**Alternatives:**
+
+- Select the audience again at the send time. It would be up to date, but could include people nobody has seen, and the number could change.
+- Fix the list, and leave out those who no longer match the rule at the send time.
+
+**Trade-off:** Someone who buys before the send time still gets the reminder.
+
+**Reason:** The list should not change in the meantime, and it should be known for certain who the campaign is sent to.
+
+## 14. No approval while a language has no text
+
+**Date:** 2026-12-30
+
+**Context:** The audience of a campaign can read different languages, and a text can be missing for one of them.
+
+**Choice:** The backend refuses the approval. The message says how many people would get nothing, and which text is missing.
+
+**Alternatives:** Send the Turkish text to everyone without one of their own, or leave these people out.
+
+**Reason:** What was asked for would not happen exactly as intended, so the person who approves needs to know about it.
+
+## 15. Earlier buyers are their own segment
+
+**Date:** 2026-12-30
+
+**Context:** "Added to the cart but did not buy in the last 30 days" leaves out people who bought early in that period and then filled a cart again.
+
+**Choice:** Show them as a separate segment next to the main audience, and let the marketer pick which one the campaign is for.
+
+**Alternatives:** Add them to the main audience, or leave them out without saying so.
+
+**Reason:** I thought that the behavior of these users could represent a different purchase intent. For example, someone who bought something 20 days ago, but added a product to the cart again yesterday, is still a potential customer.
