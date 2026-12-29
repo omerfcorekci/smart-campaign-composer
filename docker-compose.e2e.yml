@@ -1,0 +1,25 @@
+# Used by `make test-e2e`, on top of docker-compose.yml: the tests run against
+# the real setup, in their own project with their own empty database.
+name: smart-campaign-composer-e2e
+
+services:
+  # No published ports, so the tests can run next to a running app.
+  provider:
+    ports: !reset []
+
+  web:
+    ports: !reset []
+
+  e2e:
+    build: ./e2e
+    # Shares the network of the web container and opens localhost, like a user.
+    # Chromium would upgrade http://web to https.
+    network_mode: service:web
+    environment:
+      BASE_URL: http://localhost
+      PROVIDER_URL: http://provider:8081
+    depends_on:
+      web:
+        condition: service_healthy
+      worker:
+        condition: service_healthy

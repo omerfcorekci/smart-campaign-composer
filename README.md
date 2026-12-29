@@ -2,7 +2,7 @@
 
 A marketer writes a campaign brief in natural language. Claude proposes an audience and SMS and email content, a human approves, and the system sends the messages through a queue to a mock provider while a dashboard shows live status.
 
-**Status:** the flow works from the brief to the delivery with a mock language model. There is no page to follow the delivery yet. See [Limitations](#limitations).
+**Status:** the whole flow works, from the brief to the live delivery status, with a mock language model. The real Claude API is not connected yet. See [Limitations](#limitations).
 
 ## Setup
 
@@ -19,6 +19,8 @@ Run all tests:
 ```bash
 make test
 ```
+
+This runs the Go tests with the race detector against a real PostgreSQL, the frontend tests, and Playwright tests that use the whole app in a browser. `make test-backend`, `make test-frontend`, and `make test-e2e` run one part. The first run downloads the images and a headless browser.
 
 ## Architecture
 
@@ -77,6 +79,15 @@ curl http://localhost:8081/stats
 
 `delivered` counts each message once, `repeated` counts recognized repeats, `same_text` would show a real double delivery, and `peak_per_second` is the busiest second. In a manual test with 7,472 messages and three workers, one of them killed midway, every message was delivered once and the peak was 84.
 
+### Tracking
+
+After an approval, the page shows for each channel how many messages are sent, skipped, failed, or still waiting. **Sent campaigns** lists the last 50 campaigns with the same view. The API reads the counts from the database every second and pushes changes to the browser as Server-Sent Events. When the connection breaks, the page keeps the last numbers and connects again.
+
+| Endpoint | Content |
+|---|---|
+| http://localhost:3000/api/metrics | Messages by channel and status, age of the oldest waiting message, and paused channels, in the Prometheus text format |
+| http://localhost:3000/api/readyz | Whether the API can reach the database |
+
 The reasons behind the main choices are in [DECISIONS.md](DECISIONS.md).
 
 ## Limitations
@@ -85,14 +96,14 @@ Not built yet:
 
 - The real Claude API. The app always uses a mock that looks for a few Turkish keywords and does not understand a brief
 - Measuring how correct the generated rules are
-- The live dashboard and metrics
-- End-to-end browser tests
 
 Known limits of what exists:
 
 - A segment is a flat list of conditions that must all match, so "A or B" across different conditions cannot be expressed.
 - A rule can use the city, the number of cart additions or purchases, carts left without a purchase, and the amount spent, over the last 1 to 365 days or all time.
-- A campaign is stored, but there is no page to open it again after the browser is reloaded.
+- A campaign that is not approved is stored, but there is no page to open it again after the browser is reloaded.
+- The metrics describe the messages. There are none for requests, such as the response times of the provider.
+- Each open delivery page reads the counts once per second. That is fine for a team, not for thousands of viewers.
 - The provider can only recognize a repeat while it remembers the key. The mock keeps its keys in memory, so restarting it in the middle of a campaign could cause a second delivery.
 - A message that failed after five attempts cannot be sent again. If its last answer was lost, it may have been delivered; the stored error says so.
 - There is no screen to withdraw a permission. It takes effect when `users.sms_consent` or `users.email_consent` changes, up to the moment just before the request.

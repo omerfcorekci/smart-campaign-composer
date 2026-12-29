@@ -57,7 +57,7 @@ Do not weaken these rules to make something else easier, and cover each with tes
 
 - `docker compose up` starts everything, with migrations and seed data, on http://localhost:3000. It must keep working from a clean clone and **without a `.env` file**; with no API key, the app must run end to end on the mock LLM.
 - `docker compose up -d --scale worker=4` changes the number of workers. http://localhost:8081/stats shows what the mock provider received.
-- `make test` runs all tests; `make test-backend` and `make test-frontend` run one side. They must pass on a machine that has **only Docker installed** (plus `make`), with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
+- `make test` runs all tests; `make test-backend`, `make test-frontend`, and `make test-e2e` run one part. They must pass on a machine that has **only Docker installed** (plus `make`), with no API key. Run test tooling in containers; never require a local Go, Node, or browser.
 
 ## Layout
 
@@ -68,11 +68,13 @@ Do not weaken these rules to make something else easier, and cover each with tes
 - `backend/internal/content`: checks for campaign text. Text from the model and from an edit goes through the same `Validate`.
 - `backend/internal/campaign`: stores campaigns, lets the model write the text, allows one correction, and approves. An approval is one transaction; do not query through the pool inside it.
 - `backend/internal/delivery`: the send worker, the shared rate limit, and the provider client. Every request to the provider needs its own slot from `Limiter`, and every attempt for a message uses the same idempotency key.
+- `backend/internal/tracking`: delivery counts and metrics, read from the `messages` table only.
 - `backend/internal/mockprovider`: the provider's failures and counters.
 - `backend/internal/llm`: the `Client` interface and its mock. Its output is untrusted.
 - `backend/internal/database/migrations/`: SQL migrations.
 - `backend/internal/database/dbtest`: gives a test its own migrated PostgreSQL database. Use it instead of mocking the database.
 - `frontend/src/`: React app. `components/ui/` holds generated shadcn/ui components; add only the ones in use. nginx serves it and forwards `/api/x` to `/x` on the API.
+- `e2e/`: Playwright tests. They run against `docker-compose.yml` with the changes in `docker-compose.e2e.yml`, in a separate project with an empty database.
 
 ## Documentation
 
