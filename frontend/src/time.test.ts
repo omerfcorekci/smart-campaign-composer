@@ -1,14 +1,16 @@
 import { expect, test } from 'vitest'
-import { isFuture, toInputValue } from './time'
+import { cityOf, formatTime, formatWallClock } from './time'
 
-test('a time survives the way through a datetime-local input', () => {
-  const time = new Date(2026, 11, 31, 9, 5)
-  expect(toInputValue(time)).toBe('2026-12-31T09:05')
-  expect(new Date(toInputValue(time)).getTime()).toBe(time.getTime())
+test('shows a moment in the time zone of the server', () => {
+  expect(formatTime('2027-01-02T06:00:00Z', 'Europe/Istanbul')).toMatch(/^Jan 2, 2027, 9:00\sAM$/)
+  expect(formatTime('2027-01-02T06:00:00Z', undefined)).toBe('…')
 })
 
-test('knows what is still to come', () => {
-  expect(isFuture(new Date(Date.now() + 60_000).toISOString())).toBe(true)
-  expect(isFuture(new Date(Date.now() - 60_000).toISOString())).toBe(false)
-  expect(isFuture(null)).toBe(false)
+test('shows a wall clock time as it is', () => {
+  expect(formatWallClock('2027-01-02T09:00')).toMatch(/^Jan 2, 2027, 9:00\sAM$/)
+})
+
+test('names a time zone by its city', () => {
+  expect(cityOf('Europe/Istanbul')).toBe('Istanbul')
+  expect(cityOf('America/New_York')).toBe('New York')
 })

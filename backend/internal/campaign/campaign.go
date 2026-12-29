@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/delivery"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/llm"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
@@ -29,12 +31,13 @@ type Service struct {
 	db        *pgxpool.Pool
 	llm       llm.Client
 	audiences *audience.Service
-	queue     Queue
+	queue     delivery.Queue
+	zone      *time.Location
 }
 
-// NewService returns a Service.
-func NewService(db *pgxpool.Pool, client llm.Client, audiences *audience.Service, queue Queue) *Service {
-	return &Service{db: db, llm: client, audiences: audiences, queue: queue}
+// NewService returns a Service. Send times are read in zone.
+func NewService(db *pgxpool.Pool, client llm.Client, audiences *audience.Service, queue delivery.Queue, zone *time.Location) *Service {
+	return &Service{db: db, llm: client, audiences: audiences, queue: queue, zone: zone}
 }
 
 // Campaign is a new campaign and what an editor needs to count characters the

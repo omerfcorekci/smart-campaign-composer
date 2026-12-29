@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
-import { cancelCampaign, type ChannelCounts, isFinished } from './api'
+import { cancelCampaign, type ChannelCounts } from './api'
 import { Button } from './components/ui/button'
-import { formatTime, isFuture } from './time'
+import { formatTime, useServerInfo } from './time'
 import { useDelivery } from './useDelivery'
 
 const number = new Intl.NumberFormat('en')
@@ -12,6 +12,7 @@ const states: { name: keyof ChannelCounts; label: string; sign: string; color: s
   { name: 'skipped', label: 'Skipped', sign: '–', color: 'bg-status-skipped' },
   { name: 'canceled', label: 'Canceled', sign: '■', color: 'bg-status-canceled' },
   { name: 'failed', label: 'Failed', sign: '✕', color: 'bg-status-failed' },
+  { name: 'checking', label: 'Checking', sign: '?', color: 'bg-status-checking' },
   { name: 'pending', label: 'Waiting', sign: '…', color: 'bg-status-pending' },
 ]
 
@@ -19,7 +20,9 @@ const states: { name: keyof ChannelCounts; label: string; sign: string; color: s
 export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; sendAt: string | null }) {
   const { status, connected } = useDelivery(campaignId)
   const cancel = useMutation({ mutationFn: () => cancelCampaign(campaignId) })
-  const scheduled = isFuture(sendAt)
+  const timeZone = useServerInfo()?.time_zone
+  const scheduled = status?.scheduled ?? false
+  const waiting = status !== undefined && status.sms.pending + status.email.pending > 0
 
   function confirmCancel() {
     const question = scheduled ? 'Cancel this campaign?' : 'Stop all messages that have not been sent yet?'
@@ -36,7 +39,9 @@ export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; s
       {!status && connected && <p className="text-muted-foreground">Loading the delivery…</p>}
       {status && (
         <>
-          {scheduled && !isFinished(status) && <p className="font-medium">Scheduled for {formatTime(sendAt)}</p>}
+          {scheduled && waiting && sendAt && (
+            <p className="font-medium">Scheduled for {formatTime(sendAt, timeZone)}</p>
+          )}
           <Channel name="SMS" counts={status.sms} />
           <Channel name="Email" counts={status.email} />
           {status.b.messages > 0 && (
@@ -54,10 +59,10 @@ export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; s
           )}
           <p className="text-xs text-muted-foreground">
             Skipped: the person withdrew permission after the approval. Failed: the provider refused the message, or did not
-            answer after several attempts. Canceled: stopped before it was sent, or while the provider's answer was missing. In
-            that rare case it may still have arrived.
+            take it after several attempts. Canceled: stopped, and it did not arrive. Checking: it was on the way when the
+            campaign was canceled, and the provider is being asked whether it got through.
           </p>
-          {!isFinished(status) && (
+          {waiting && (
             <Button variant="destructive" onClick={confirmCancel} disabled={cancel.isPending}>
               {scheduled ? 'Cancel campaign' : 'Stop sending'}
             </Button>
@@ -75,15 +80,17 @@ export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; s
 
 function Channel({ name, counts }: { name: string; counts: ChannelCounts }) {
   const total = states.reduce((sum, state) => sum + counts[state.name], 0)
-  // Few campaigns are canceled, so that state only shows up when it is needed.
-  const visible = states.filter((state) => state.name !== 'canceled' || counts.canceled > 0)
+  // Few campaigns are canceled, so those states only show up when they are needed.
+  const visible = states.filter(
+    ({ name }) => (name !== 'canceled' && name !== 'checking') || counts[name] > 0,
+  )
   const summary = visible.map((state) => `${counts[state.name]} ${state.label.toLowerCase()}`).join(', ')
   return (
     <section aria-label={`${name} delivery`}>
       <div className="flex items-baseline justify-between">
         <h3 className="font-medium">{name}</h3>
         <span className="text-muted-foreground tabular-nums">
-          {number.format(total - counts.pending)} of {number.format(total)} finished
+          {number.format(total - counts.pending - counts.checking)} of {number.format(total)} finished
         </span>
       </div>
       <div role="img" aria-label={summary} className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-full">

@@ -51,11 +51,18 @@ export class ApiError extends Error {
   }
 }
 
-/** The name of the model, or "mock". */
-export async function fetchLanguageModel(): Promise<string> {
+export type ServerInfo = {
+  /** The name of the model, or "mock". */
+  language_model: string
+  /** Send times are on the wall clock of this zone, such as "Europe/Istanbul". */
+  time_zone: string
+  /** What that clock shows now, as "2027-01-02T09:00". */
+  local_time: string
+}
+
+export async function fetchInfo(): Promise<ServerInfo> {
   const response = await send('GET', '/api/info')
-  const body: { language_model: string } = await response.json()
-  return body.language_model
+  return response.json()
 }
 
 export async function fetchReadiness(): Promise<boolean> {
@@ -84,8 +91,11 @@ export async function saveContent(id: number, version: Version, content: Content
 /** send_at is null when the campaign goes out right after the approval. */
 export type Approval = { sms: number; email: number; send_at: string | null }
 
-/** Approves exactly these texts. The backend refuses if it has stored others. */
-export async function approveCampaign(id: number, texts: (Version & Content)[], sendAt: Date | null): Promise<Approval> {
+/**
+ * Approves exactly these texts. The backend refuses if it has stored others.
+ * sendAt is a time on the server's wall clock, or empty to send now.
+ */
+export async function approveCampaign(id: number, texts: (Version & Content)[], sendAt: string): Promise<Approval> {
   const response = await send('POST', `/api/campaigns/${id}/approval`, { texts, send_at: sendAt })
   return response.json()
 }
@@ -95,12 +105,28 @@ export async function cancelCampaign(id: number): Promise<void> {
   await send('POST', `/api/campaigns/${id}/cancellation`)
 }
 
-export type ChannelCounts = { pending: number; sent: number; failed: number; skipped: number; canceled: number }
+export type ChannelCounts = {
+  pending: number
+  sent: number
+  failed: number
+  skipped: number
+  canceled: number
+  /** Was on the way when the campaign was canceled; the provider is being asked. */
+  checking: number
+}
 export type VariantCounts = { messages: number; sent: number }
 /** b has no messages when the campaign is not an A/B test. */
-export type DeliveryStatus = { sms: ChannelCounts; email: ChannelCounts; a: VariantCounts; b: VariantCounts }
+export type DeliveryStatus = {
+  sms: ChannelCounts
+  email: ChannelCounts
+  a: VariantCounts
+  b: VariantCounts
+  /** The send time is still to come. The server decides, not this computer. */
+  scheduled: boolean
+}
 
-export const isFinished = (status: DeliveryStatus) => status.sms.pending === 0 && status.email.pending === 0
+export const isFinished = ({ sms, email }: DeliveryStatus) =>
+  sms.pending + sms.checking + email.pending + email.checking === 0
 
 export type ApprovedCampaign = {
   id: number

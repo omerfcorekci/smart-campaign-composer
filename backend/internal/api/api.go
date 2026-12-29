@@ -11,6 +11,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/delivery"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
 )
 
@@ -27,7 +28,7 @@ type Campaigns interface {
 	WriteContent(ctx context.Context, id int64, version campaign.Version, onDraft func(content.Content)) (content.Content, error)
 	SaveContent(ctx context.Context, id int64, version campaign.Version, text content.Content) error
 	Approve(ctx context.Context, id int64, request campaign.ApprovalRequest) (campaign.Approval, error)
-	Cancel(ctx context.Context, id int64) (canceled int64, err error)
+	Cancel(ctx context.Context, id int64) (delivery.Canceled, error)
 }
 
 // Register adds the API routes to mux.
@@ -155,7 +156,7 @@ func cancelCampaign(campaigns Campaigns) http.HandlerFunc {
 			respondError(w, r, err)
 			return
 		}
-		httpserver.WriteJSON(w, http.StatusOK, map[string]int64{"canceled": canceled})
+		httpserver.WriteJSON(w, http.StatusOK, canceled)
 	}
 }
 

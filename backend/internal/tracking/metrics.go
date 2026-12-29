@@ -17,7 +17,7 @@ func (s *Service) Metrics(ctx context.Context) (string, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT c.name, s.status, count(m.id)
 		FROM channels c
-		CROSS JOIN unnest(ARRAY['pending', 'sent', 'failed', 'skipped', 'canceled']) AS s (status)
+		CROSS JOIN unnest(ARRAY['pending', 'sending', 'sent', 'failed', 'skipped', 'canceling', 'canceled']) AS s (status)
 		LEFT JOIN messages m ON m.channel = c.name AND m.status = s.status
 		GROUP BY c.name, s.status ORDER BY c.name, s.status`)
 	if err != nil {
@@ -43,7 +43,7 @@ func (s *Service) Metrics(ctx context.Context) (string, error) {
 		       greatest(coalesce(extract(epoch FROM now() - min(greatest(m.created_at, p.send_at))), 0), 0)::float8,
 		       (c.paused_until > now())::int
 		FROM channels c
-		LEFT JOIN messages m ON m.channel = c.name AND m.status = 'pending'
+		LEFT JOIN messages m ON m.channel = c.name AND m.status IN ('pending', 'sending')
 		LEFT JOIN campaigns p ON p.id = m.campaign_id
 		GROUP BY c.name ORDER BY c.name`)
 	if err != nil {

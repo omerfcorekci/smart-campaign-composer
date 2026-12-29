@@ -11,6 +11,7 @@ import (
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/delivery"
 )
 
 // readyToApprove returns a campaign for Ankara with stored text. Can allows both
@@ -194,12 +195,12 @@ func TestApproveRespectsPermissionsInEveryGroup(t *testing.T) {
 
 func TestApproveForLater(t *testing.T) {
 	service, pool, id := readyToApprove(t)
-	sendAt := time.Now().Add(48 * time.Hour)
-	request := campaign.ApprovalRequest{Texts: texts(good), SendAt: &sendAt}
+	inTwoDays := time.Now().Add(48 * time.Hour).In(istanbul).Truncate(time.Minute)
+	request := campaign.ApprovalRequest{Texts: texts(good), SendAt: inTwoDays.Format(campaign.SendAtFormat)}
 	for range 2 { // repeating it changes nothing
 		approval, err := service.Approve(context.Background(), id, request)
-		if err != nil || approval.SMS != 1 || approval.Email != 2 || approval.SendAt == nil || approval.SendAt.Sub(sendAt).Abs() > time.Millisecond {
-			t.Fatalf("approval = %+v, err = %v", approval, err)
+		if err != nil || approval.SMS != 1 || approval.Email != 2 || approval.SendAt == nil || !approval.SendAt.Equal(inTwoDays) {
+			t.Fatalf("approval = %+v, err = %v; want it for %s", approval, err, inTwoDays)
 		}
 	}
 	if n := count(t, pool, "SELECT count(*) FROM river_job WHERE state = 'scheduled' AND scheduled_at > now() + interval '47 hours'"); n != 3 {
@@ -213,9 +214,17 @@ func TestApproveForLater(t *testing.T) {
 
 func TestApproveRefusesABadTime(t *testing.T) {
 	service, pool, id := readyToApprove(t)
-	for name, delay := range map[string]time.Duration{"past": -time.Minute, "too far": 91 * 24 * time.Hour} {
-		sendAt := time.Now().Add(delay)
-		if _, err := service.Approve(context.Background(), id, campaign.ApprovalRequest{Texts: texts(good), SendAt: &sendAt}); !errors.Is(err, campaign.ErrSendTime) {
+	clock := func(d time.Duration) string { return time.Now().Add(d).In(istanbul).Format(campaign.SendAtFormat) }
+	for name, sendAt := range map[string]string{
+		"past":    clock(-2 * time.Minute),
+		"too far": clock(91 * 24 * time.Hour),
+		// Two hours ahead on a clock in UTC is an hour ago in Istanbul.
+		"another time zone": time.Now().UTC().Add(2 * time.Hour).Format(campaign.SendAtFormat),
+		"not a time":        "tomorrow",
+		"a moment":          "2027-01-02T09:00:00Z", // we take a wall clock only
+	} {
+		request := campaign.ApprovalRequest{Texts: texts(good), SendAt: sendAt}
+		if _, err := service.Approve(context.Background(), id, request); !errors.Is(err, campaign.ErrSendTime) {
 			t.Errorf("%s: err = %v, want ErrSendTime", name, err)
 		}
 	}
@@ -235,16 +244,21 @@ func TestCancelStopsOnlyWhatIsNotSent(t *testing.T) {
 	if _, err := service.Approve(context.Background(), id, now(good)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(context.Background(), "UPDATE messages SET status = 'sent' WHERE channel = 'sms'"); err != nil {
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE messages SET status = 'sent' WHERE channel = 'sms';
+		UPDATE messages SET status = 'sending' WHERE recipient = 'ece@example.com'`); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []int64{2, 0} { // canceling again finds nothing
+	for _, want := range []delivery.Canceled{{Canceled: 1, Checking: 1}, {}} { // canceling again finds nothing
 		if canceled, err := service.Cancel(context.Background(), id); err != nil || canceled != want {
-			t.Errorf("canceled %d, err = %v; want %d", canceled, err, want)
+			t.Errorf("canceled = %+v, err = %v; want %+v", canceled, err, want)
 		}
 	}
 	if n := count(t, pool, "SELECT count(*) FROM messages WHERE status = 'sent'"); n != 1 {
 		t.Errorf("%d messages are still marked as sent, want 1", n)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM river_job WHERE kind = 'void_message' AND queue = 'cancellations'"); n != 1 {
+		t.Errorf("%d checks are queued, want 1 for the message on the way", n)
 	}
 }
 
@@ -257,7 +271,7 @@ func TestEveryoneGetsTheirOwnLanguage(t *testing.T) {
 
 	// Ece reads English, and nobody decided what she should get.
 	var missing *campaign.MissingTextError
-	if _, err := service.Approve(ctx, id, now(good)); !errors.As(err, &missing) || missing.Versions[0] != english {
+	if _, err := service.Approve(ctx, id, now(good)); !errors.As(err, &missing) || missing.People[english] != 1 {
 		t.Fatalf("err = %v, want a MissingTextError for en", err)
 	}
 	if n := count(t, pool, "SELECT count(*) FROM messages"); n != 0 {
@@ -329,7 +343,7 @@ func TestABTestNeedsBothTexts(t *testing.T) {
 		all = append(all, campaign.Text{Version: version, Content: good})
 	}
 	var missing *campaign.MissingTextError
-	if _, err := service.Approve(ctx, id, campaign.ApprovalRequest{Texts: all}); !errors.As(err, &missing) || len(missing.Versions) != 1 || missing.Versions[0] != english {
+	if _, err := service.Approve(ctx, id, campaign.ApprovalRequest{Texts: all}); !errors.As(err, &missing) || len(missing.People) != 1 || missing.People[english] < 10 {
 		t.Errorf("err = %v, want a MissingTextError for en A", err)
 	}
 }

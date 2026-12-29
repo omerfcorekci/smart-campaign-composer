@@ -44,6 +44,7 @@ services:
       # Both come from .env when it exists. Without a key, the app uses a mock.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      TIME_ZONE: ${TIME_ZONE:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

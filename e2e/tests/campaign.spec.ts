@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 
 const sms = (page: Page) => page.getByLabel('SMS', { exact: true })
 const button = (page: Page, name: string) => page.getByRole('button', { name })
@@ -57,7 +57,16 @@ test('a brief becomes approved messages that all arrive', async ({ page, request
   await expect(page.getByRole('link', { name: /Son 30 günde/ })).toContainText(`${people.sms + people.email} sent`)
 })
 
-test('an A/B test for later can be canceled before anything is sent', async ({ page, request }) => {
+test.describe('on a computer with a wrong clock and time zone', () => {
+  test.use({ timezoneId: 'America/New_York' })
+
+  test('an A/B test for later follows the server clock and can be canceled', async ({ page, request }) => {
+    await page.clock.setFixedTime('2020-02-03T04:05:06Z')
+    await scheduleAndCancel(page, request)
+  })
+})
+
+async function scheduleAndCancel(page: Page, request: APIRequestContext) {
   const delivered = async () => (await (await request.get(`${process.env.PROVIDER_URL}/stats`)).json()).sms.delivered
   const before = await delivered()
 
@@ -72,18 +81,22 @@ test('an A/B test for later can be canceled before anything is sent', async ({ p
   await expect(sms(page)).not.toHaveValue(versionA)
 
   await page.getByRole('checkbox', { name: 'Send later' }).check()
-  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16)
-  await page.getByLabel('Send time').fill(tomorrow)
+  // Nine in the morning, the day after tomorrow, on the wall clock in Istanbul.
+  const { local_time } = await (await request.get('/api/info')).json()
+  const day = new Date(`${local_time}Z`)
+  day.setUTCDate(day.getUTCDate() + 2)
+  await page.getByLabel('Send time').fill(`${day.toISOString().slice(0, 10)}T09:00`)
   page.on('dialog', (dialog) => dialog.accept())
   await button(page, 'Approve and schedule').click()
-  await expect(page.getByText(/^Scheduled for/)).toBeVisible()
+  const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(day)
+  await expect(page.getByText(/^Scheduled for/)).toHaveText(new RegExp(`^Scheduled for ${date}, 9:00\\sAM$`))
   await expect(page.getByRole('region', { name: 'A/B test' })).toContainText(/Version B: 0 of [1-9]\d* messages sent/)
 
   await button(page, 'Cancel campaign').click()
   await expect(page.getByRole('region', { name: 'SMS delivery' }).getByRole('img', { name: /^0 sent, .* 0 waiting$/ })).toBeVisible()
   await expect(button(page, 'Cancel campaign')).toBeHidden()
   expect(await delivered()).toBe(before)
-})
+}
 
 test('a text over the limit can be neither saved nor sent', async ({ page }) => {
   await writeMessagesForTheSampleBrief(page)

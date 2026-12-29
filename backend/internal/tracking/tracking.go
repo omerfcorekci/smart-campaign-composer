@@ -25,8 +25,11 @@ type Counts struct {
 	Sent    int `json:"sent"`
 	Failed  int `json:"failed"`
 	Skipped int `json:"skipped"`
-	// Canceled counts the messages that a person stopped in time.
+	// Canceled counts the messages that a person stopped. None of them arrived.
 	Canceled int `json:"canceled"`
+	// Checking counts messages of a canceled campaign that were on the way. They
+	// turn into sent or canceled as soon as the provider has answered.
+	Checking int `json:"checking"`
 }
 
 // Status describes the delivery of one campaign.
@@ -37,6 +40,8 @@ type Status struct {
 	// is in A.
 	A Variant `json:"a"`
 	B Variant `json:"b"`
+	// Scheduled is true until the send time has come, by the database clock.
+	Scheduled bool `json:"scheduled"`
 }
 
 // Variant counts the messages with one of the two texts.
@@ -46,7 +51,9 @@ type Variant struct {
 }
 
 // Done reports whether every message has reached its final status.
-func (s Status) Done() bool { return s.SMS.Pending == 0 && s.Email.Pending == 0 }
+func (s Status) Done() bool {
+	return s.SMS.Pending+s.SMS.Checking+s.Email.Pending+s.Email.Checking == 0
+}
 
 // Campaign is an approved campaign with its delivery.
 type Campaign struct {
@@ -65,17 +72,19 @@ type Service struct{ db *pgxpool.Pool }
 func NewService(db *pgxpool.Pool) *Service { return &Service{db: db} }
 
 const selectCampaigns = `
-	SELECT c.id, c.brief, c.approved_at, c.send_at,
-	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'pending'),
+	SELECT c.id, c.brief, c.approved_at, c.send_at, coalesce(c.send_at > now(), false),
+	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status IN ('pending', 'sending')),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'failed'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'skipped'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'canceled'),
-	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'pending'),
+	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'canceling'),
+	       count(*) FILTER (WHERE m.channel = 'email' AND m.status IN ('pending', 'sending')),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'failed'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'skipped'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'canceled'),
+	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'canceling'),
 	       count(*) FILTER (WHERE m.variant = 'A'),
 	       count(*) FILTER (WHERE m.variant = 'A' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.variant = 'B'),
@@ -85,9 +94,9 @@ const selectCampaigns = `
 func scanCampaign(row pgx.CollectableRow) (Campaign, error) {
 	var c Campaign
 	sms, email := &c.Status.SMS, &c.Status.Email
-	err := row.Scan(&c.ID, &c.Brief, &c.ApprovedAt, &c.SendAt,
-		&sms.Pending, &sms.Sent, &sms.Failed, &sms.Skipped, &sms.Canceled,
-		&email.Pending, &email.Sent, &email.Failed, &email.Skipped, &email.Canceled,
+	err := row.Scan(&c.ID, &c.Brief, &c.ApprovedAt, &c.SendAt, &c.Status.Scheduled,
+		&sms.Pending, &sms.Sent, &sms.Failed, &sms.Skipped, &sms.Canceled, &sms.Checking,
+		&email.Pending, &email.Sent, &email.Failed, &email.Skipped, &email.Canceled, &email.Checking,
 		&c.Status.A.Messages, &c.Status.A.Sent, &c.Status.B.Messages, &c.Status.B.Sent)
 	return c, err
 }

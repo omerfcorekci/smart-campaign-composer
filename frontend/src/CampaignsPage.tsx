@@ -2,11 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import { type ApprovedCampaign, listCampaigns } from './api'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { DeliveryProgress } from './DeliveryProgress'
-import { formatTime, isFuture } from './time'
+import { formatTime, useServerInfo } from './time'
 
 const number = new Intl.NumberFormat('en')
 
 export function CampaignsPage({ selectedId }: { selectedId?: number }) {
+  const timeZone = useServerInfo()?.time_zone
   const campaigns = useQuery({ queryKey: ['campaigns'], queryFn: listCampaigns, refetchInterval: 5000 })
   const selected = campaigns.data?.find((campaign) => campaign.id === selectedId) ?? campaigns.data?.[0]
 
@@ -53,8 +54,8 @@ export function CampaignsPage({ selectedId }: { selectedId?: number }) {
                     {campaign.brief}
                   </span>
                   <span className="mt-1 flex justify-between gap-4 text-muted-foreground tabular-nums">
-                    <span>{formatTime(campaign.approved_at)}</span>
-                    <span>{progress(campaign)}</span>
+                    <span>{formatTime(campaign.approved_at, timeZone)}</span>
+                    <span>{progress(campaign, timeZone)}</span>
                   </span>
                 </a>
               </li>
@@ -66,10 +67,10 @@ export function CampaignsPage({ selectedId }: { selectedId?: number }) {
   )
 }
 
-function progress({ status, send_at }: ApprovedCampaign): string {
+function progress({ status, send_at }: ApprovedCampaign, timeZone?: string): string {
   const channels = [status.sms, status.email]
   const waiting = channels.reduce((sum, counts) => sum + counts.pending, 0)
   const sent = channels.reduce((sum, counts) => sum + counts.sent, 0)
-  if (waiting > 0 && isFuture(send_at)) return `scheduled for ${formatTime(send_at)}`
+  if (waiting > 0 && status.scheduled && send_at) return `scheduled for ${formatTime(send_at, timeZone)}`
   return waiting > 0 ? `${number.format(waiting)} waiting` : `${number.format(sent)} sent`
 }

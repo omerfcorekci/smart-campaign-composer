@@ -18,7 +18,7 @@ import { Input } from './components/ui/input'
 import { DeliveryProgress } from './DeliveryProgress'
 import { MessagePreview } from './MessagePreview'
 import { TextFields } from './TextFields'
-import { formatTime, toInputValue } from './time'
+import { cityOf, formatTime, formatWallClock, useServerInfo } from './time'
 
 const EMPTY: Content = { sms: '', email_subject: '', email_body: '' }
 
@@ -60,7 +60,8 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   const [writing, setWriting] = useState(false)
   const [error, setError] = useState<string>()
   const [later, setLater] = useState(false)
-  const [sendAt, setSendAt] = useState('') // value of the datetime-local input
+  const [sendAt, setSendAt] = useState('') // on the server's wall clock
+  const info = useServerInfo()
 
   // Leaving the editor also stops the model.
   const running = useRef<AbortController>(undefined)
@@ -145,11 +146,11 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   })
 
   const approve = useMutation({
-    mutationFn: (time: Date | null) =>
+    mutationFn: () =>
       approveCampaign(
         campaign!.id,
         versions.map((version) => ({ ...version, ...drafts[keyOf(version)].text })),
-        time,
+        later ? sendAt : '',
       ),
     onMutate: () => setError(undefined),
     onError: (cause) => setError(messageOf(cause)),
@@ -157,11 +158,10 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
 
   function confirmApproval() {
     const { sms, email } = segment.reach
-    const time = later ? new Date(sendAt) : null
-    const question = time
-      ? `Send about ${sms} SMS and ${email} emails on ${formatTime(time)}?`
+    const question = later
+      ? `Send about ${sms} SMS and ${email} emails on ${formatWallClock(sendAt)}?`
       : `Send about ${sms} SMS and ${email} emails now? Sent messages cannot be taken back.`
-    if (window.confirm(question)) approve.mutate(time)
+    if (window.confirm(question)) approve.mutate()
   }
 
   const started = writing || (draft !== undefined && !sameText(draft.text, EMPTY))
@@ -173,6 +173,10 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   }
   const unsaved = versions.filter((version) => !isSaved(version))
   const outdated = draft?.source !== undefined && sourceNow !== undefined && !sameText(draft.source, sourceNow)
+  const readersOf = ({ language }: Version) => {
+    const people = campaign?.languages.find(({ code }) => code === language)?.people ?? 0
+    return `${abTest ? 'half of ' : ''}${number.format(people)} people`
+  }
   const nameOf = ({ language, variant }: Version) =>
     abTest ? `${languageNames.of(language)} ${variant}` : `${languageNames.of(language)}`
 
@@ -287,14 +291,21 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
               Send later
             </label>
             {later && (
-              <Input
-                type="datetime-local"
-                aria-label="Send time"
-                className="w-auto"
-                min={toInputValue(new Date())}
-                value={sendAt}
-                onChange={(event) => setSendAt(event.target.value)}
-              />
+              <>
+                <Input
+                  type="datetime-local"
+                  aria-label="Send time"
+                  className="w-auto"
+                  min={info?.local_time}
+                  value={sendAt}
+                  onChange={(event) => setSendAt(event.target.value)}
+                />
+                {info && (
+                  <span className="text-muted-foreground">
+                    {cityOf(info.time_zone)} time, where it is now {formatWallClock(info.local_time)}
+                  </span>
+                )}
+              </>
             )}
           </div>
         )}
@@ -314,7 +325,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
             <span role="status" className="text-muted-foreground">
               {unsaved.length === 0
                 ? 'Saved'
-                : `Not saved yet: ${unsaved.map(nameOf).join(', ')}`}
+                : `You cannot approve yet. Not saved: ${unsaved.map((version) => `${nameOf(version)} (${readersOf(version)})`).join(', ')}`}
             </span>
           </div>
         )}
@@ -322,7 +333,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
         {approve.data && (
           <p role="status" className="font-medium">
             Approved. {approve.data.sms} SMS and {approve.data.email} emails{' '}
-            {approve.data.send_at ? `will be sent on ${formatTime(approve.data.send_at)}` : 'are queued'}.
+            {approve.data.send_at ? `will be sent on ${formatTime(approve.data.send_at, info?.time_zone)}` : 'are queued'}.
           </p>
         )}
         {approve.data && campaign && <DeliveryProgress campaignId={campaign.id} sendAt={approve.data.send_at} />}

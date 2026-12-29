@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image has no time zone files
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -47,6 +48,10 @@ func run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"database": pool.Ping})
 
+	zone, err := time.LoadLocation(config.Getenv("TIME_ZONE", "Europe/Istanbul"))
+	if err != nil {
+		return err
+	}
 	client, model := llm.New(os.Getenv("ANTHROPIC_API_KEY"), config.Getenv("ANTHROPIC_MODEL", llm.DefaultModel))
 	slog.Info("language model", "name", model)
 	audiences := audience.NewService(pool, client)
@@ -55,9 +60,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	api.Register(mux, audiences, campaign.NewService(pool, client, audiences, queue))
+	api.Register(mux, audiences, campaign.NewService(pool, client, audiences, queue, zone))
 	mux.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) {
-		httpserver.WriteJSON(w, http.StatusOK, map[string]string{"language_model": model})
+		httpserver.WriteJSON(w, http.StatusOK, map[string]string{
+			"language_model": model,
+			"time_zone":      zone.String(),
+			// What a clock on the wall shows, for people whose own clock is wrong.
+			"local_time": time.Now().In(zone).Format(campaign.SendAtFormat),
+		})
 	})
 	api.RegisterTracking(mux, tracking.NewService(pool), time.Second, ctx.Done())
 

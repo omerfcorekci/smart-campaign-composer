@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +28,9 @@ var (
 	turkish = campaign.Version{Language: "tr", Variant: "A"}
 	english = campaign.Version{Language: "en", Variant: "A"}
 )
+
+// istanbul is always three hours ahead of UTC.
+var istanbul = time.FixedZone("Istanbul", 3*60*60)
 
 var good = content.Content{SMS: "Merhaba {{first_name}}", EmailSubject: "Konu", EmailBody: "Metin"}
 
@@ -79,7 +83,7 @@ func setup(t *testing.T, client llm.Client) (*campaign.Service, *pgxpool.Pool, i
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := campaign.NewService(pool, client, audience.NewService(pool, client), queue)
+	service := campaign.NewService(pool, client, audience.NewService(pool, client), queue, istanbul)
 	created, err := service.Create(ctx, "Ankara'dakilere yaz", []byte(rule))
 	if err != nil {
 		t.Fatal(err)

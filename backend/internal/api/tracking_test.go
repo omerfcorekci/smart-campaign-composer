@@ -54,7 +54,7 @@ func TestFollowCampaignSendsChangesUntilDone(t *testing.T) {
 	if got := strings.Count(body, "event: status\n"); got != 3 {
 		t.Errorf("%d events, want 3 for 3 different states:\n%s", got, body)
 	}
-	if !strings.HasSuffix(body, `data: {"sms":{"pending":0,"sent":2,"failed":0,"skipped":0,"canceled":0},"email":{"pending":0,"sent":0,"failed":0,"skipped":0,"canceled":0},"a":{"messages":0,"sent":0},"b":{"messages":0,"sent":0}}`+"\n\n") {
+	if !strings.HasSuffix(body, `data: {"sms":{"pending":0,"sent":2,"failed":0,"skipped":0,"canceled":0,"checking":0},"email":{"pending":0,"sent":0,"failed":0,"skipped":0,"canceled":0,"checking":0},"a":{"messages":0,"sent":0},"b":{"messages":0,"sent":0},"scheduled":false}`+"\n\n") {
 		t.Errorf("the last event is not the final state:\n%s", body)
 	}
 	if f.calls != 4 {

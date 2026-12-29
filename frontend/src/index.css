@@ -24,6 +24,7 @@
   --color-status-skipped: #8a8a8a;
   --color-status-canceled: #525252;
   --color-status-failed: #dc3c3d;
+  --color-status-checking: #fbb315;
   --color-status-pending: #e0e0e0;
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);

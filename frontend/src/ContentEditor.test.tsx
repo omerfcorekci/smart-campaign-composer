@@ -26,7 +26,8 @@ function renderEditor(
 ) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   let signal: AbortSignal | undefined
-  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+  const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url === '/api/info') return Response.json({ language_model: 'mock', time_zone: 'Europe/Istanbul', local_time: '2026-12-30T02:10' })
     if (url === '/api/campaigns') return Response.json({ ...campaign, languages: answers.languages ?? campaign.languages }, { status: 201 })
     if (init.method === 'PUT') return answers.save!()
     if (url.endsWith('/approval')) return answers.approve!()
@@ -75,12 +76,12 @@ test('shows the text while it is written, then lets the marketer edit and save i
   expect(screen.getByText('up to 18 / 160 characters')).toBeTruthy()
 
   fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
-  expect(screen.getByText(/Not saved yet/)).toBeTruthy()
+  expect(screen.getByText(/You cannot approve yet/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   const [url, init] = editor.fetchMock.mock.calls.at(-1)!
   expect(url).toBe('/api/campaigns/7/texts/tr/A')
-  expect(JSON.parse(init.body as string)).toEqual({ ...text, sms: 'Selam' })
+  expect(JSON.parse(init!.body as string)).toEqual({ ...text, sms: 'Selam' })
 })
 
 test('shows the problems of a rejected text and keeps it unsaved', async () => {
@@ -92,7 +93,7 @@ test('shows the problems of a rejected text and keeps it unsaved', async () => {
   expect(await screen.findByText('Too long.')).toBeTruthy()
   expect(field('SMS').getAttribute('aria-invalid')).toBe('true')
   expect(field('Email subject').getAttribute('aria-invalid')).toBe('false')
-  expect(screen.getByText(/Not saved yet/)).toBeTruthy()
+  expect(screen.getByText(/You cannot approve yet/)).toBeTruthy()
 })
 
 test('shows why the backend refused an edit', async () => {
@@ -169,7 +170,7 @@ test('approves exactly the saved text, locks it, and follows the delivery', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   expect(await screen.findByText('Approved. 12 SMS and 15 emails are queued.')).toBeTruthy()
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url === '/api/campaigns/7/approval')!
-  expect(JSON.parse(init.body as string)).toEqual({ texts: [{ language: 'tr', variant: 'A', ...text }], send_at: null })
+  expect(JSON.parse(init!.body as string)).toEqual({ texts: [{ language: 'tr', variant: 'A', ...text }], send_at: '' })
   expect(field('SMS').readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
   expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
@@ -199,7 +200,7 @@ test('approves for a later time', async () => {
   FakeEventSource.install()
   const sendAt = '2027-01-02T09:00'
   const editor = renderEditor({
-    approve: () => Response.json({ sms: 12, email: 15, send_at: new Date(sendAt).toISOString() }),
+    approve: () => Response.json({ sms: 12, email: 15, send_at: '2027-01-02T06:00:00Z' }),
   })
   await editor.write()
   editor.push(sse('done', text))
@@ -208,15 +209,17 @@ test('approves for a later time', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: 'Send later' }))
   const approve = screen.getByRole<HTMLButtonElement>('button', { name: 'Approve and schedule' })
   expect(approve.disabled).toBe(true) // no time yet
+  expect(await screen.findByText(/Istanbul time, where it is now Dec 30, 2026, 2:10\sAM/)).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Send time'), { target: { value: sendAt } })
   const confirm = vi.fn(() => true)
   vi.stubGlobal('confirm', confirm)
   fireEvent.click(approve)
 
-  expect(await screen.findByText(/will be sent on Jan 2, 2027/)).toBeTruthy()
+  expect(await screen.findByText(/will be sent on Jan 2, 2027, 9:00\sAM/)).toBeTruthy()
   expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('emails on Jan 2, 2027')])
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
-  expect(JSON.parse(init.body as string).send_at).toBe(new Date(sendAt).toISOString())
+  // The wall clock time goes out as it is. This computer's clock plays no part.
+  expect(JSON.parse(init!.body as string).send_at).toBe(sendAt)
 })
 
 test('writes every language, and approves only when all are saved', async () => {
@@ -243,7 +246,7 @@ test('writes every language, and approves only when all are saved', async () => 
   // An edit of the original leaves the translation behind.
   fireEvent.click(screen.getByRole('button', { name: /Turkish/ }))
   fireEvent.change(field('SMS'), { target: { value: 'Selam' } })
-  expect(screen.getByText('Not saved yet: Turkish')).toBeTruthy()
+  expect(screen.getByText('You cannot approve yet. Not saved: Turkish (18 people)')).toBeTruthy()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve and send' }).disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await screen.findByText('Saved')
@@ -255,7 +258,7 @@ test('writes every language, and approves only when all are saved', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   await screen.findByText(/^Approved/)
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
-  expect(JSON.parse(init.body as string).texts).toEqual([
+  expect(JSON.parse(init!.body as string).texts).toEqual([
     { language: 'tr', variant: 'A', ...text, sms: 'Selam' },
     { language: 'en', variant: 'A', ...english },
   ])
@@ -281,7 +284,7 @@ test('writes both versions of an A/B test', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   await screen.findByText(/^Approved/)
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
-  expect(JSON.parse(init.body as string).texts).toEqual([
+  expect(JSON.parse(init!.body as string).texts).toEqual([
     { language: 'tr', variant: 'A', ...text },
     { language: 'tr', variant: 'B', ...other },
   ])

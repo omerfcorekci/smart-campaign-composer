@@ -31,6 +31,8 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 			(2, 2, 'sms',   'sent'),
 			(2, 3, 'sms',   'failed'),
 			(2, 4, 'sms',   'pending'),
+			(2, 5, 'sms',   'sending'),
+			(2, 5, 'email', 'canceling'),
 			(2, 1, 'email', 'skipped'),
 			(2, 2, 'email', 'sent')
 		) AS v (campaign, person, channel, status);
@@ -50,9 +52,9 @@ func TestListShowsApprovedCampaignsNewestFirst(t *testing.T) {
 		t.Fatalf("campaigns = %+v, want Yeni and Eski", campaigns)
 	}
 	want := tracking.Status{
-		SMS:   tracking.Counts{Pending: 1, Sent: 2, Failed: 1},
-		Email: tracking.Counts{Sent: 1, Skipped: 1},
-		A:     tracking.Variant{Messages: 4, Sent: 1},
+		SMS:   tracking.Counts{Pending: 2, Sent: 2, Failed: 1},
+		Email: tracking.Counts{Sent: 1, Skipped: 1, Checking: 1},
+		A:     tracking.Variant{Messages: 6, Sent: 1},
 		B:     tracking.Variant{Messages: 2, Sent: 2},
 	}
 	if campaigns[0].Status != want || campaigns[0].Status.Done() || !campaigns[1].Status.Done() {

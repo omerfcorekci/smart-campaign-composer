@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
@@ -42,7 +44,8 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 	case errors.Is(err, campaign.ErrContentChanged):
 		return http.StatusConflict, errorBody{Error: "The stored text is not the one you approved, so nothing was sent. Save your text and approve it again."}
 	case errors.As(err, &missingText):
-		return http.StatusUnprocessableEntity, errorBody{Error: "Some people in this audience would get no message. Write and save the text for: " + strings.TrimPrefix(missingText.Error(), "no text for: ") + "."}
+		slog.WarnContext(r.Context(), "approval refused", "path", r.URL.Path, "reason", missingText.Error())
+		return http.StatusUnprocessableEntity, errorBody{Error: "Not approved, and nothing was sent. " + explainMissing(missingText.People) + " Write and save the text, then approve again."}
 	case errors.Is(err, campaign.ErrSendTime):
 		return http.StatusUnprocessableEntity, errorBody{Error: "Choose a send time in the future, at most 90 days from now."}
 	case errors.Is(err, campaign.ErrNotApproved):
@@ -67,4 +70,20 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 		slog.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
 		return http.StatusInternalServerError, errorBody{Error: "Something went wrong. Try again in a moment."}
 	}
+}
+
+var languageNames = map[string]string{"tr": "Turkish", "en": "English"}
+
+// explainMissing says who would get nothing, and why.
+func explainMissing(people map[campaign.Version]int) string {
+	reasons := make([]string, 0, len(people))
+	for version, count := range people {
+		who := fmt.Sprintf("%d people read", count)
+		if count == 1 {
+			who = "1 person reads"
+		}
+		reasons = append(reasons, fmt.Sprintf("%s %s and should get version %s, which has no text.", who, languageNames[version.Language], version.Variant))
+	}
+	slices.Sort(reasons)
+	return strings.Join(reasons, " ")
 }

@@ -1,11 +1,12 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { AudienceResult } from './AudienceResult'
 import { ContentEditor } from './ContentEditor'
-import { fetchLanguageModel, previewAudience, type Segment } from './api'
+import { previewAudience, type Segment } from './api'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Textarea } from './components/ui/textarea'
+import { useServerInfo } from './time'
 
 const MAX_BRIEF_LENGTH = 2000
 
@@ -15,7 +16,7 @@ const SAMPLE_BRIEF =
 export function ComposePage() {
   const [brief, setBrief] = useState('')
   const [selected, setSelected] = useState<Segment>()
-  const model = useQuery({ queryKey: ['language-model'], queryFn: fetchLanguageModel, staleTime: Infinity })
+  const info = useServerInfo()
   const audience = useMutation({
     mutationFn: previewAudience,
     onSuccess: (segments) => setSelected(segments[0]),
@@ -33,7 +34,7 @@ export function ComposePage() {
 
   return (
     <div className="space-y-6">
-      {model.data === 'mock' && (
+      {info?.language_model === 'mock' && (
         <p className="rounded-lg border bg-muted px-3 py-2 text-sm">
           This app runs without a Claude API key. A mock model stands in for Claude and only knows a few Turkish keywords.
         </p>

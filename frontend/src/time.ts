@@ -1,11 +1,22 @@
-const dateTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
+import { useQuery } from '@tanstack/react-query'
+import { fetchInfo } from './api'
 
-export const formatTime = (time: string | Date) => dateTime.format(new Date(time))
-
-export const isFuture = (time: string | Date | null): time is string | Date => time !== null && new Date(time) > new Date()
-
-/** The value of a datetime-local input, which is in the browser's time zone. */
-export function toInputValue(time: Date): string {
-  const local = new Date(time.getTime() - time.getTimezoneOffset() * 60_000)
-  return local.toISOString().slice(0, 'yyyy-mm-ddThh:mm'.length)
+/**
+ * Facts from the server, among them its clock. The clock and the time zone of
+ * this computer may be wrong, so nothing here uses them.
+ */
+export function useServerInfo() {
+  return useQuery({ queryKey: ['info'], queryFn: fetchInfo, refetchInterval: 30_000 }).data
 }
+
+/** Writes a moment as people in the given time zone read it. */
+export function formatTime(moment: string, timeZone: string | undefined): string {
+  if (!timeZone) return '…'
+  return new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(moment))
+}
+
+/** Writes a wall clock time such as "2027-01-02T09:00", which has no time zone. */
+export const formatWallClock = (time: string) => formatTime(`${time}Z`, 'UTC')
+
+/** "Europe/Istanbul" is "Istanbul". */
+export const cityOf = (timeZone: string) => timeZone.split('/').at(-1)!.replaceAll('_', ' ')

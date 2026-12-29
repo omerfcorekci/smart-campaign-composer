@@ -129,3 +129,32 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Trade-off:** A condition that applies to several groups, such as a shared city, has to be repeated in each of them.
 
 **Reason:** The system should be able to build an audience for sensible "or" briefs.
+
+## 10. A cancellation leaves no doubt
+
+**Date:** 2026-12-30
+
+**Context:** A message can be on its way to the provider when a person cancels the campaign. In a test, 5 of 329 delivered emails were shown as canceled, because their answers had been lost.
+
+**Choice:** Mark a message as `sending` before its first request. A cancellation stops unmarked messages at once, and asks the provider to void the marked ones. The provider's answer decides whether such a message is sent or canceled.
+
+**Alternatives:**
+
+- Allow a cancellation only before the sending starts. That is certain too, but a wrong campaign could not be stopped midway.
+- Keep the doubt and show a note that a canceled message may have arrived, as before.
+
+**Trade-off:** One more database write per attempt, and a provider that can void a message by its idempotency key.
+
+**Reason:** When someone clicks the cancel button, the campaign should be canceled for certain at that moment. I do not want any uncertainty.
+
+## 11. Send times follow the server clock
+
+**Date:** 2026-12-30
+
+**Context:** A scheduled campaign needs a time. The first version used the clock and the time zone of the marketer's browser.
+
+**Choice:** The marketer enters a wall clock time in Istanbul. The server turns it into a moment and decides, by its own clock, whether it is in the future. The page shows the server's current time next to the field.
+
+**Alternatives:** The browser's clock and time zone, as before, or the time zone of each recipient.
+
+**Reason:** The time should come from a more reliable source than the marketer's browser, because the date on that computer could be wrong.

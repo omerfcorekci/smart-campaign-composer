@@ -22,7 +22,11 @@ const earlierBuyers: Segment = {
 function renderApp(answers: { ready?: () => Response; preview?: () => Response; model?: string }) {
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/api/readyz') return (answers.ready ?? (() => new Response('{}')))()
-    if (url === '/api/info') return Response.json({ language_model: answers.model ?? 'mock' })
+    if (url === '/api/info') return Response.json({
+        language_model: answers.model ?? 'mock',
+        time_zone: 'Europe/Istanbul',
+        local_time: '2026-12-30T02:10',
+      })
     return answers.preview!()
   })
   vi.stubGlobal('fetch', fetchMock)

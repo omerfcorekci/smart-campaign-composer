@@ -12,6 +12,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/audience"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/campaign"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/content"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/delivery"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/llm"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
@@ -43,10 +44,12 @@ func (f fake) SaveContent(context.Context, int64, campaign.Version, content.Cont
 }
 
 func (f fake) Approve(_ context.Context, _ int64, request campaign.ApprovalRequest) (campaign.Approval, error) {
-	return campaign.Approval{SMS: len(request.Texts[0].SMS), Email: 2, SendAt: request.SendAt}, f.err
+	return campaign.Approval{SMS: len(request.Texts[0].SMS), Email: 2}, f.err
 }
 
-func (f fake) Cancel(context.Context, int64) (int64, error) { return 4, f.err }
+func (f fake) Cancel(context.Context, int64) (delivery.Canceled, error) {
+	return delivery.Canceled{Canceled: 4, Checking: 1}, f.err
+}
 
 func call(f fake, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
@@ -69,9 +72,8 @@ func TestRoutes(t *testing.T) {
 		"save":                {"PUT", "/campaigns/7/texts/tr/A", `{"sms":"a"}`, 200, `"sms":"a"`},
 		"save, not a number":  {"PUT", "/campaigns/x/texts/tr/A", `{}`, 404, "does not exist"},
 		"approve":             {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}]}`, 200, `{"sms":3,"email":2,"send_at":null}`},
-		"approve for later":   {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}],"send_at":"2027-01-02T09:00:00+03:00"}`, 200, `"send_at":"2027-01-02T09:00:00+03:00"`},
-		"approve, bad time":   {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}],"send_at":"tomorrow"}`, 400, "not valid JSON"},
-		"cancel":              {"POST", "/campaigns/7/cancellation", ``, 200, `{"canceled":4}`},
+		"approve for later":   {"POST", "/campaigns/7/approval", `{"texts":[{"language":"tr","sms":"abc"}],"send_at":"2027-01-02T09:00"}`, 200, `"sms":3`},
+		"cancel":              {"POST", "/campaigns/7/cancellation", ``, 200, `{"canceled":4,"checking":1}`},
 		"write, not a number": {"POST", "/campaigns/x/texts/tr/A", ``, 404, "does not exist"},
 	}
 	for name, tt := range tests {
@@ -94,7 +96,7 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 		"unknown campaign": {campaign.ErrNotFound, 404, "does not exist"},
 		"already approved": {campaign.ErrApproved, 409, "already approved"},
 		"changed text":     {campaign.ErrContentChanged, 409, "nothing was sent"},
-		"missing language": {&campaign.MissingTextError{Versions: []campaign.Version{{Language: "en", Variant: "B"}}}, 422, "text for: en B."},
+		"missing language": {&campaign.MissingTextError{People: map[campaign.Version]int{{Language: "en", Variant: "B"}: 15}}, 422, "15 people read English and should get version B, which has no text."},
 		"bad send time":    {campaign.ErrSendTime, 422, "in the future"},
 		"nothing approved": {campaign.ErrNotApproved, 409, "nothing to cancel"},
 		"nobody to reach":  {campaign.ErrNoRecipients, 422, "nothing to send"},
