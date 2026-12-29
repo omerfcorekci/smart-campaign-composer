@@ -58,14 +58,14 @@ export function App() {
               className="min-h-28"
               lang="tr"
             />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button type="submit" disabled={brief.trim() === '' || audience.isPending}>
                 {audience.isPending ? 'Finding audience…' : 'Find audience'}
               </Button>
               <Button type="button" variant="ghost" onClick={() => changeBrief(SAMPLE_BRIEF)}>
                 Use the sample brief
               </Button>
-              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+              <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                 {brief.length} / {MAX_BRIEF_LENGTH}
               </span>
             </div>

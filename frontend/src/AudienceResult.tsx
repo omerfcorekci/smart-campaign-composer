@@ -15,7 +15,7 @@ export function AudienceResult({ preview }: { preview: AudiencePreview }) {
       </CardHeader>
       <CardContent className="space-y-5">
         <dl className="grid grid-cols-3 gap-4">
-          <Count label="Match the rule" value={reach.matched} />
+          <Count label="Matched" value={reach.matched} />
           <Count label="Can get SMS" value={reach.sms} />
           <Count label="Can get email" value={reach.email} />
         </dl>
@@ -46,7 +46,7 @@ export function AudienceResult({ preview }: { preview: AudiencePreview }) {
 
 function Count({ label, value }: { label: string; value: number }) {
   return (
-    <div className="flex flex-col-reverse">
+    <div className="flex flex-col-reverse justify-end">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="text-2xl font-semibold tabular-nums">{number.format(value)}</dd>
     </div>
