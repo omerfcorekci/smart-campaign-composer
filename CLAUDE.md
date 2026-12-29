@@ -62,7 +62,7 @@ Do not weaken these rules to make something else easier, and cover each with tes
 
 ## Layout
 
-- `backend/cmd/`: one `main` package per process: `api`, `worker`, `provider` (mock), and `migrate` (migrations and seed, then exits).
+- `backend/cmd/`: one `main` package per process: `api`, `worker`, `provider` (mock), and `migrate` (migrations and seed, then exits). `eval` measures the language model and is not part of the running app.
 - `backend/internal/api`: HTTP handlers. Errors shown to the user never contain internal details; those go to the log.
 - `backend/internal/audience`: brief to validated rule to number of people.
 - `backend/internal/segment`: the only way from a rule to SQL. A new condition needs its type, validation, SQL, and tests for accepted and rejected input here, and its text in `frontend/src/describeCondition.ts`.
