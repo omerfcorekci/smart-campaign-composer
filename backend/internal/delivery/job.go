@@ -1,7 +1,11 @@
 // Package delivery sends the messages of approved campaigns.
 package delivery
 
-import "github.com/riverqueue/river"
+import (
+	"time"
+
+	"github.com/riverqueue/river"
+)
 
 // Channels are the ways to reach a person. Each one has its own River queue and
 // its own rate limit.
@@ -16,10 +20,11 @@ type SendArgs struct {
 // Kind implements river.JobArgs.
 func (SendArgs) Kind() string { return "send_message" }
 
-// NewJob returns the job for one message.
-func NewJob(messageID int64, channel string) river.InsertManyParams {
+// NewJob returns the job for one message. It does not run before sendAt; the zero
+// time means now.
+func NewJob(messageID int64, channel string, sendAt time.Time) river.InsertManyParams {
 	return river.InsertManyParams{
 		Args:       SendArgs{MessageID: messageID},
-		InsertOpts: &river.InsertOpts{Queue: channel},
+		InsertOpts: &river.InsertOpts{Queue: channel, ScheduledAt: sendAt},
 	}
 }

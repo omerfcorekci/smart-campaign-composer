@@ -25,6 +25,8 @@ type Counts struct {
 	Sent    int `json:"sent"`
 	Failed  int `json:"failed"`
 	Skipped int `json:"skipped"`
+	// Canceled counts the messages that a person stopped in time.
+	Canceled int `json:"canceled"`
 }
 
 // Status describes the delivery of one campaign.
@@ -41,7 +43,9 @@ type Campaign struct {
 	ID         int64     `json:"id"`
 	Brief      string    `json:"brief"`
 	ApprovedAt time.Time `json:"approved_at"`
-	Status     Status    `json:"status"`
+	// SendAt is nil when the campaign was sent right after the approval.
+	SendAt *time.Time `json:"send_at"`
+	Status Status     `json:"status"`
 }
 
 // Service reads delivery reports.
@@ -51,23 +55,25 @@ type Service struct{ db *pgxpool.Pool }
 func NewService(db *pgxpool.Pool) *Service { return &Service{db: db} }
 
 const selectCampaigns = `
-	SELECT c.id, c.brief, c.approved_at,
+	SELECT c.id, c.brief, c.approved_at, c.send_at,
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'pending'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'failed'),
 	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'skipped'),
+	       count(*) FILTER (WHERE m.channel = 'sms' AND m.status = 'canceled'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'pending'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'sent'),
 	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'failed'),
-	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'skipped')
+	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'skipped'),
+	       count(*) FILTER (WHERE m.channel = 'email' AND m.status = 'canceled')
 	FROM campaigns c JOIN messages m ON m.campaign_id = c.id`
 
 func scanCampaign(row pgx.CollectableRow) (Campaign, error) {
 	var c Campaign
 	sms, email := &c.Status.SMS, &c.Status.Email
-	err := row.Scan(&c.ID, &c.Brief, &c.ApprovedAt,
-		&sms.Pending, &sms.Sent, &sms.Failed, &sms.Skipped,
-		&email.Pending, &email.Sent, &email.Failed, &email.Skipped)
+	err := row.Scan(&c.ID, &c.Brief, &c.ApprovedAt, &c.SendAt,
+		&sms.Pending, &sms.Sent, &sms.Failed, &sms.Skipped, &sms.Canceled,
+		&email.Pending, &email.Sent, &email.Failed, &email.Skipped, &email.Canceled)
 	return c, err
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,6 +34,11 @@ func readyToApprove(t *testing.T) (*campaign.Service, *pgxpool.Pool, int64) {
 	return service, pool, id
 }
 
+// now approves text for sending right away.
+func now(text content.Content) campaign.ApprovalRequest {
+	return campaign.ApprovalRequest{Content: text}
+}
+
 func count(t *testing.T, pool *pgxpool.Pool, query string) int {
 	t.Helper()
 	var n int
@@ -44,7 +50,7 @@ func count(t *testing.T, pool *pgxpool.Pool, query string) int {
 
 func TestApproveQueuesOneMessagePerPersonAndAllowedChannel(t *testing.T) {
 	service, pool, id := readyToApprove(t)
-	approval, err := service.Approve(context.Background(), id, good)
+	approval, err := service.Approve(context.Background(), id, now(good))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +86,7 @@ func TestApproveManyTimesAtOnceQueuesOnce(t *testing.T) {
 	var group sync.WaitGroup
 	for range 20 {
 		group.Go(func() {
-			approval, err := service.Approve(context.Background(), id, good)
+			approval, err := service.Approve(context.Background(), id, now(good))
 			if err != nil || approval != want {
 				t.Errorf("approval = %+v, err = %v; want %+v", approval, err, want)
 			}
@@ -112,7 +118,7 @@ func TestApproveSendsNothingWhenItFails(t *testing.T) {
 			if _, err := pool.Exec(context.Background(), tt.change); err != nil {
 				t.Fatal(err)
 			}
-			_, err := service.Approve(context.Background(), id, tt.seen)
+			_, err := service.Approve(context.Background(), id, now(tt.seen))
 			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
@@ -137,14 +143,14 @@ func TestApproveChecksTheTextAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var invalid *content.InvalidError
-	if _, err := service.Approve(context.Background(), id, text); !errors.As(err, &invalid) {
+	if _, err := service.Approve(context.Background(), id, now(text)); !errors.As(err, &invalid) {
 		t.Errorf("err = %v, want a content.InvalidError", err)
 	}
 }
 
 func TestApprovedTextCannotChange(t *testing.T) {
 	service, pool, id := readyToApprove(t)
-	if _, err := service.Approve(context.Background(), id, good); err != nil {
+	if _, err := service.Approve(context.Background(), id, now(good)); err != nil {
 		t.Fatal(err)
 	}
 	other := good
@@ -173,11 +179,67 @@ func TestApproveRespectsPermissionsInEveryGroup(t *testing.T) {
 	if err := service.SaveContent(context.Background(), created.ID, good); err != nil {
 		t.Fatal(err)
 	}
-	approval, err := service.Approve(context.Background(), created.ID, good)
+	approval, err := service.Approve(context.Background(), created.ID, now(good))
 	if want := (campaign.Approval{SMS: 2, Email: 3}); err != nil || approval != want {
 		t.Errorf("approval = %+v, err = %v; want %+v", approval, err, want)
 	}
 	if n := count(t, pool, "SELECT count(*) FROM messages m JOIN users u ON u.id = m.user_id WHERE u.first_name = 'Efe'"); n != 0 {
 		t.Errorf("%d messages for a person without permissions", n)
+	}
+}
+
+func TestApproveForLater(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	sendAt := time.Now().Add(48 * time.Hour)
+	request := campaign.ApprovalRequest{Content: good, SendAt: &sendAt}
+	for range 2 { // repeating it changes nothing
+		approval, err := service.Approve(context.Background(), id, request)
+		if err != nil || approval.SMS != 1 || approval.Email != 2 || approval.SendAt == nil || approval.SendAt.Sub(sendAt).Abs() > time.Millisecond {
+			t.Fatalf("approval = %+v, err = %v", approval, err)
+		}
+	}
+	if n := count(t, pool, "SELECT count(*) FROM river_job WHERE state = 'scheduled' AND scheduled_at > now() + interval '47 hours'"); n != 3 {
+		t.Errorf("%d jobs wait for the send time, want 3", n)
+	}
+	// Another time is another decision, and the campaign is already approved.
+	if _, err := service.Approve(context.Background(), id, now(good)); !errors.Is(err, campaign.ErrApproved) {
+		t.Errorf("err = %v, want ErrApproved", err)
+	}
+}
+
+func TestApproveRefusesABadTime(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	for name, delay := range map[string]time.Duration{"past": -time.Minute, "too far": 91 * 24 * time.Hour} {
+		sendAt := time.Now().Add(delay)
+		if _, err := service.Approve(context.Background(), id, campaign.ApprovalRequest{Content: good, SendAt: &sendAt}); !errors.Is(err, campaign.ErrSendTime) {
+			t.Errorf("%s: err = %v, want ErrSendTime", name, err)
+		}
+	}
+	if n := count(t, pool, "SELECT count(*) FROM messages"); n != 0 {
+		t.Errorf("%d messages, want 0", n)
+	}
+}
+
+func TestCancelStopsOnlyWhatIsNotSent(t *testing.T) {
+	service, pool, id := readyToApprove(t)
+	if _, err := service.Cancel(context.Background(), id); !errors.Is(err, campaign.ErrNotApproved) {
+		t.Errorf("err = %v, want ErrNotApproved", err)
+	}
+	if _, err := service.Cancel(context.Background(), id+1); !errors.Is(err, campaign.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	if _, err := service.Approve(context.Background(), id, now(good)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), "UPDATE messages SET status = 'sent' WHERE channel = 'sms'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int64{2, 0} { // canceling again finds nothing
+		if canceled, err := service.Cancel(context.Background(), id); err != nil || canceled != want {
+			t.Errorf("canceled %d, err = %v; want %d", canceled, err, want)
+		}
+	}
+	if n := count(t, pool, "SELECT count(*) FROM messages WHERE status = 'sent'"); n != 1 {
+		t.Errorf("%d messages are still marked as sent, want 1", n)
 	}
 }

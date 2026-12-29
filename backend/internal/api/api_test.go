@@ -40,9 +40,11 @@ func (f fake) WriteContent(_ context.Context, _ int64, onDraft func(content.Cont
 
 func (f fake) SaveContent(context.Context, int64, content.Content) error { return f.err }
 
-func (f fake) Approve(_ context.Context, _ int64, seen content.Content) (campaign.Approval, error) {
-	return campaign.Approval{SMS: len(seen.SMS), Email: 2}, f.err
+func (f fake) Approve(_ context.Context, _ int64, request campaign.ApprovalRequest) (campaign.Approval, error) {
+	return campaign.Approval{SMS: len(request.Content.SMS), Email: 2, SendAt: request.SendAt}, f.err
 }
+
+func (f fake) Cancel(context.Context, int64) (int64, error) { return 4, f.err }
 
 func call(f fake, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
@@ -64,7 +66,10 @@ func TestRoutes(t *testing.T) {
 		"create":              {"POST", "/campaigns", `{"brief":"Merhaba","rule":{}}`, 201, `"id":7`},
 		"save":                {"PUT", "/campaigns/7/content", `{"sms":"a"}`, 200, `"sms":"a"`},
 		"save, not a number":  {"PUT", "/campaigns/x/content", `{}`, 404, "does not exist"},
-		"approve":             {"POST", "/campaigns/7/approval", `{"sms":"abc"}`, 200, `{"sms":3,"email":2}`},
+		"approve":             {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"}}`, 200, `{"sms":3,"email":2,"send_at":null}`},
+		"approve for later":   {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"},"send_at":"2027-01-02T09:00:00+03:00"}`, 200, `"send_at":"2027-01-02T09:00:00+03:00"`},
+		"approve, bad time":   {"POST", "/campaigns/7/approval", `{"content":{"sms":"abc"},"send_at":"tomorrow"}`, 400, "not valid JSON"},
+		"cancel":              {"POST", "/campaigns/7/cancellation", ``, 200, `{"canceled":4}`},
 		"write, not a number": {"POST", "/campaigns/x/content", ``, 404, "does not exist"},
 	}
 	for name, tt := range tests {
@@ -87,6 +92,8 @@ func TestErrorsNeverLeakDetails(t *testing.T) {
 		"unknown campaign": {campaign.ErrNotFound, 404, "does not exist"},
 		"already approved": {campaign.ErrApproved, 409, "already approved"},
 		"changed text":     {campaign.ErrContentChanged, 409, "nothing was sent"},
+		"bad send time":    {campaign.ErrSendTime, 422, "in the future"},
+		"nothing approved": {campaign.ErrNotApproved, 409, "nothing to cancel"},
 		"nobody to reach":  {campaign.ErrNoRecipients, 422, "nothing to send"},
 		"invalid rule":     {&segment.InvalidError{Reason: "secret detail"}, 422, "more clearly"},
 		"invalid content":  {&content.InvalidError{Problems: []content.Problem{{Field: "sms", Message: "Too long."}}}, 422, `"field":"sms"`},

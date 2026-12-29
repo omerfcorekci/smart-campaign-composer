@@ -26,7 +26,8 @@ type Campaigns interface {
 	Create(ctx context.Context, brief string, rawRule []byte) (campaign.Campaign, error)
 	WriteContent(ctx context.Context, id int64, onDraft func(content.Content)) (content.Content, error)
 	SaveContent(ctx context.Context, id int64, text content.Content) error
-	Approve(ctx context.Context, id int64, seen content.Content) (campaign.Approval, error)
+	Approve(ctx context.Context, id int64, request campaign.ApprovalRequest) (campaign.Approval, error)
+	Cancel(ctx context.Context, id int64) (canceled int64, err error)
 }
 
 // Register adds the API routes to mux.
@@ -36,6 +37,7 @@ func Register(mux *http.ServeMux, audiences Audiences, campaigns Campaigns) {
 	mux.HandleFunc("POST /campaigns/{id}/content", writeContent(campaigns))
 	mux.HandleFunc("PUT /campaigns/{id}/content", saveContent(campaigns))
 	mux.HandleFunc("POST /campaigns/{id}/approval", approveCampaign(campaigns))
+	mux.HandleFunc("POST /campaigns/{id}/cancellation", cancelCampaign(campaigns))
 }
 
 func previewAudience(audiences Audiences) http.HandlerFunc {
@@ -123,23 +125,37 @@ func saveContent(campaigns Campaigns) http.HandlerFunc {
 	}
 }
 
-// approveCampaign expects the text that the person saw and approved.
 func approveCampaign(campaigns Campaigns) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := campaignID(w, r)
 		if !ok {
 			return
 		}
-		var seen content.Content
-		if !readJSON(w, r, &seen) {
+		var request campaign.ApprovalRequest
+		if !readJSON(w, r, &request) {
 			return
 		}
-		approval, err := campaigns.Approve(r.Context(), id, seen)
+		approval, err := campaigns.Approve(r.Context(), id, request)
 		if err != nil {
 			respondError(w, r, err)
 			return
 		}
 		httpserver.WriteJSON(w, http.StatusOK, approval)
+	}
+}
+
+func cancelCampaign(campaigns Campaigns) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := campaignID(w, r)
+		if !ok {
+			return
+		}
+		canceled, err := campaigns.Cancel(r.Context(), id)
+		if err != nil {
+			respondError(w, r, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, map[string]int64{"canceled": canceled})
 	}
 }
 

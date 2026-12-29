@@ -60,7 +60,7 @@ func newWorld(t *testing.T, users int, outcome func(request int) mockprovider.Ou
 	var id int64
 	var channel string
 	if _, err := pgx.ForEachRow(rows, []any{&id, &channel}, func() error {
-		jobs = append(jobs, NewJob(id, channel))
+		jobs = append(jobs, NewJob(id, channel, time.Time{}))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -260,5 +260,67 @@ func TestShutdownLosesAndRepeatsNothing(t *testing.T) {
 		if stats.Delivered != users || stats.SameText != 0 {
 			t.Errorf("%s: %+v, want %d deliveries without a repeated text", channel, stats, users)
 		}
+	}
+}
+
+func TestScheduledMessageWaits(t *testing.T) {
+	w := newWorld(t, 1, accept)
+	sendAt := time.Now().Add(1500 * time.Millisecond)
+	w.exec("UPDATE river_job SET state = 'scheduled', scheduled_at = $1", sendAt)
+	w.startWorker()
+	time.Sleep(time.Until(sendAt) - 200*time.Millisecond)
+	if got := w.provider.Stats()["sms"].Requests; got != 0 {
+		t.Errorf("%d requests before the send time", got)
+	}
+	w.waitUntilDone()
+	if w.count("status = 'sent'") != 2 {
+		t.Error("the messages were not sent after the send time")
+	}
+}
+
+func TestCanceledMessageIsNotSent(t *testing.T) {
+	w := newWorld(t, 3, accept)
+	w.exec("UPDATE messages SET status = 'canceled' WHERE channel = 'sms'")
+	w.startWorker()
+	w.waitUntilDone()
+	if stats := w.provider.Stats(); stats["sms"].Requests != 0 || stats["email"].Delivered != 3 {
+		t.Errorf("stats = %+v, want no SMS and 3 emails", stats)
+	}
+	if w.count("status = 'canceled'") != 3 {
+		t.Error("the canceled messages changed")
+	}
+}
+
+func TestCancellationDuringTheRequestIsTooLate(t *testing.T) {
+	w := newWorld(t, 1, func(int) mockprovider.Outcome { return mockprovider.Outcome{Delay: 500 * time.Millisecond} })
+	w.startWorker()
+	for w.provider.Stats()["sms"].Requests == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.exec("UPDATE messages SET status = 'canceled' WHERE channel = 'sms'")
+	deadline := time.Now().Add(5 * time.Second)
+	for w.count("status = 'sent' AND channel = 'sms'") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the delivered message is not marked as sent")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestCanceledMessageKeepsItsLostAnswer(t *testing.T) {
+	w := newWorld(t, 1, func(int) mockprovider.Outcome {
+		return mockprovider.Outcome{Kind: mockprovider.Drop, Delay: 300 * time.Millisecond}
+	})
+	w.startWorker()
+	for w.provider.Stats()["sms"].Requests == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.exec("UPDATE messages SET status = 'canceled'")
+	time.Sleep(800 * time.Millisecond) // enough for the answer and for a retry
+	if w.count("status = 'canceled' AND attempts = 1 AND last_error LIKE '%no answer%'") != 2 {
+		t.Error("nothing says that the canceled messages may have arrived")
+	}
+	if got := w.provider.Stats()["sms"].Requests; got != 1 {
+		t.Errorf("%d SMS requests, want 1: a canceled message is not tried again", got)
 	}
 }

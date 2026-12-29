@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -20,27 +21,49 @@ var (
 	ErrContentChanged = errors.New("the text changed since it was shown")
 	// ErrNoRecipients means nobody in the segment can be reached.
 	ErrNoRecipients = errors.New("the campaign has no recipients")
+	// ErrSendTime means the chosen time is in the past or too far away.
+	ErrSendTime = errors.New("the send time is not allowed")
+	// ErrNotApproved means there is nothing to cancel yet.
+	ErrNotApproved = errors.New("campaign is not approved")
 )
+
+// maxDelay is how far ahead a campaign can be scheduled.
+const maxDelay = 90 * 24 * time.Hour
 
 // Queue adds jobs in the caller's transaction. A River client implements it.
 type Queue interface {
 	InsertManyFastTx(ctx context.Context, tx pgx.Tx, params []river.InsertManyParams) (int, error)
 }
 
+// ApprovalRequest is what a person approves.
+type ApprovalRequest struct {
+	// Content is the text the person saw.
+	Content content.Content `json:"content"`
+	// SendAt is the time to send. Nil means now.
+	SendAt *time.Time `json:"send_at"`
+}
+
 // Approval counts the messages of an approved campaign.
 type Approval struct {
-	SMS   int `json:"sms"`
-	Email int `json:"email"`
+	SMS    int        `json:"sms"`
+	Email  int        `json:"email"`
+	SendAt *time.Time `json:"send_at"`
 }
 
 // Approve freezes the text and the recipients, and queues one message per person
 // and channel. All of it happens in one transaction, or not at all.
 //
-// seen is the text the person approved. If the stored text differs, for example
-// because of an edit in another tab, nothing is sent.
+// If the stored text is not the one the person saw, for example because of an
+// edit in another tab, nothing is sent.
 //
-// Approving the same text again changes nothing and returns the same result.
-func (s *Service) Approve(ctx context.Context, id int64, seen content.Content) (Approval, error) {
+// Repeating the same approval changes nothing and returns the same result.
+func (s *Service) Approve(ctx context.Context, id int64, request ApprovalRequest) (Approval, error) {
+	seen := request.Content
+	if request.SendAt != nil {
+		// PostgreSQL stores microseconds, and repeats are compared with it.
+		sendAt := request.SendAt.UTC().Truncate(time.Microsecond)
+		request.SendAt = &sendAt
+	}
 	// These run before the transaction. Inside it they would need a second
 	// connection, and many approvals at once could wait for each other forever.
 	longest, err := s.longestValues(ctx)
@@ -57,10 +80,11 @@ func (s *Service) Approve(ctx context.Context, id int64, seen content.Content) (
 		var rawRule []byte
 		var sms, subject, body *string
 		var approved bool
+		var sendAt *time.Time
 		// The lock makes a second approval, or an edit, wait for this one.
 		err := tx.QueryRow(ctx, `
-			SELECT rule, sms, email_subject, email_body, approved_at IS NOT NULL
-			FROM campaigns WHERE id = $1 FOR UPDATE`, id).Scan(&rawRule, &sms, &subject, &body, &approved)
+			SELECT rule, sms, email_subject, email_body, approved_at IS NOT NULL, send_at
+			FROM campaigns WHERE id = $1 FOR UPDATE`, id).Scan(&rawRule, &sms, &subject, &body, &approved, &sendAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -71,8 +95,14 @@ func (s *Service) Approve(ctx context.Context, id int64, seen content.Content) (
 			return ErrContentChanged
 		}
 		if approved {
+			if !sameTime(sendAt, request.SendAt) {
+				return ErrApproved
+			}
 			approval, err = countMessages(ctx, tx, id)
 			return err
+		}
+		if request.SendAt != nil && (request.SendAt.Before(time.Now()) || request.SendAt.After(time.Now().Add(maxDelay))) {
+			return ErrSendTime
 		}
 
 		// The users may have changed since the text was stored.
@@ -86,10 +116,10 @@ func (s *Service) Approve(ctx context.Context, id int64, seen content.Content) (
 		if err := insertMessages(ctx, tx, id, rule, seen); err != nil {
 			return err
 		}
-		if err := s.queueMessages(ctx, tx, id); err != nil {
+		if err := s.queueMessages(ctx, tx, id, request.SendAt); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE campaigns SET approved_at = now(), updated_at = now() WHERE id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE campaigns SET approved_at = now(), send_at = $2, updated_at = now() WHERE id = $1", id, request.SendAt); err != nil {
 			return fmt.Errorf("approve campaign: %w", err)
 		}
 		approval, err = countMessages(ctx, tx, id)
@@ -144,7 +174,11 @@ func insertMessages(ctx context.Context, tx pgx.Tx, campaignID int64, rule segme
 	return nil
 }
 
-func (s *Service) queueMessages(ctx context.Context, tx pgx.Tx, campaignID int64) error {
+func (s *Service) queueMessages(ctx context.Context, tx pgx.Tx, campaignID int64, sendAt *time.Time) error {
+	var runAt time.Time // the zero time means now
+	if sendAt != nil {
+		runAt = *sendAt
+	}
 	rows, err := tx.Query(ctx, "SELECT id, channel FROM messages WHERE campaign_id = $1 ORDER BY id", campaignID)
 	if err != nil {
 		return fmt.Errorf("list messages: %w", err)
@@ -153,7 +187,7 @@ func (s *Service) queueMessages(ctx context.Context, tx pgx.Tx, campaignID int64
 	var messageID int64
 	var channel string
 	_, err = pgx.ForEachRow(rows, []any{&messageID, &channel}, func() error {
-		jobs = append(jobs, delivery.NewJob(messageID, channel))
+		jobs = append(jobs, delivery.NewJob(messageID, channel, runAt))
 		return nil
 	})
 	if err != nil {
@@ -168,10 +202,54 @@ func (s *Service) queueMessages(ctx context.Context, tx pgx.Tx, campaignID int64
 func countMessages(ctx context.Context, tx pgx.Tx, campaignID int64) (Approval, error) {
 	var approval Approval
 	err := tx.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE channel = 'sms'), count(*) FILTER (WHERE channel = 'email')
-		FROM messages WHERE campaign_id = $1`, campaignID).Scan(&approval.SMS, &approval.Email)
+		SELECT count(*) FILTER (WHERE channel = 'sms'), count(*) FILTER (WHERE channel = 'email'),
+		       (SELECT send_at FROM campaigns WHERE id = $1)
+		FROM messages WHERE campaign_id = $1`, campaignID).Scan(&approval.SMS, &approval.Email, &approval.SendAt)
 	if err != nil {
 		return Approval{}, fmt.Errorf("count messages: %w", err)
 	}
 	return approval, nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// Cancel stops everything that has not been sent yet and returns the number of
+// messages it stopped. Their jobs stay in the queue and end without sending.
+//
+// A message whose answer from the provider was lost is stopped as well. It may
+// have arrived; its last_error keeps saying so.
+func (s *Service) Cancel(ctx context.Context, id int64) (canceled int64, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var approved bool
+		err := tx.QueryRow(ctx, "SELECT approved_at IS NOT NULL FROM campaigns WHERE id = $1 FOR UPDATE", id).Scan(&approved)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read campaign: %w", err)
+		}
+		if !approved {
+			return ErrNotApproved
+		}
+		result, err := tx.Exec(ctx, `
+			UPDATE messages SET status = 'canceled', updated_at = now()
+			WHERE campaign_id = $1 AND status = 'pending'`, id)
+		if err != nil {
+			return fmt.Errorf("cancel messages: %w", err)
+		}
+		canceled = result.RowsAffected()
+		if _, err := tx.Exec(ctx, "UPDATE campaigns SET canceled_at = coalesce(canceled_at, now()) WHERE id = $1", id); err != nil {
+			return fmt.Errorf("cancel campaign: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return canceled, nil
 }

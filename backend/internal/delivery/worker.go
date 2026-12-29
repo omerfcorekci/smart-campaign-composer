@@ -76,6 +76,12 @@ func (w *Worker) NextRetry(job *river.Job[SendArgs]) time.Time {
 
 // Work implements river.Worker.
 func (w *Worker) Work(ctx context.Context, job *river.Job[SendArgs]) error {
+	// A finished or canceled message must not use up a slot.
+	if done, err := w.done(ctx, job.Args.MessageID); err != nil {
+		return w.stopped(ctx, err)
+	} else if done {
+		return nil
+	}
 	message, err := w.prepare(ctx, job)
 	var paused *PausedError
 	switch {
@@ -84,7 +90,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[SendArgs]) error {
 	case err != nil:
 		return w.stopped(ctx, err)
 	case message.status != "pending":
-		return nil // An earlier run already finished it.
+		return nil // An earlier run finished it, or it was canceled meanwhile.
 	case !message.consent:
 		return w.finish(ctx, job, "skipped", "", "The person withdrew permission for this channel.")
 	}
@@ -110,6 +116,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[SendArgs]) error {
 		slog.Error("store a failed attempt", "message_id", job.Args.MessageID, "error", noteErr)
 	}
 	return w.stopped(ctx, err)
+}
+
+func (w *Worker) done(ctx context.Context, id int64) (done bool, err error) {
+	err = w.db.QueryRow(ctx, "SELECT status <> 'pending' FROM messages WHERE id = $1", id).Scan(&done)
+	return done, wrap(fmt.Sprintf("read message %d", id), err)
 }
 
 type pendingMessage struct {
@@ -165,7 +176,9 @@ func (w *Worker) finish(ctx context.Context, job *river.Job[SendArgs], status, p
 			UPDATE messages
 			SET status = $2, provider_id = nullif($3, ''), last_error = nullif($4, ''),
 			    attempts = $5, updated_at = now()
-			WHERE id = $1 AND status = 'pending'`, job.Args.MessageID, status, providerID, reason, job.Attempt)
+			-- A cancellation that came after the request did not stop it.
+			WHERE id = $1 AND (status = 'pending' OR (status = 'canceled' AND $2 = 'sent'))`,
+			job.Args.MessageID, status, providerID, reason, job.Attempt)
 		if err != nil {
 			return err
 		}
@@ -180,7 +193,8 @@ func (w *Worker) noteFailure(ctx context.Context, job *river.Job[SendArgs], caus
 	defer cancel()
 	_, err := w.db.Exec(ctx, `
 		UPDATE messages SET attempts = $2, last_error = $3, updated_at = now()
-		WHERE id = $1 AND status = 'pending'`, job.Args.MessageID, job.Attempt, cause.Error())
+		-- Also when it was canceled meanwhile: it may have been delivered.
+		WHERE id = $1 AND status IN ('pending', 'canceled')`, job.Args.MessageID, job.Attempt, cause.Error())
 	return err
 }
 

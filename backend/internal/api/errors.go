@@ -39,6 +39,10 @@ func describeError(r *http.Request, err error) (int, errorBody) {
 		return http.StatusConflict, errorBody{Error: "This campaign is already approved, so its text cannot change."}
 	case errors.Is(err, campaign.ErrContentChanged):
 		return http.StatusConflict, errorBody{Error: "The stored text is not the one you approved, so nothing was sent. Save your text and approve it again."}
+	case errors.Is(err, campaign.ErrSendTime):
+		return http.StatusUnprocessableEntity, errorBody{Error: "Choose a send time in the future, at most 90 days from now."}
+	case errors.Is(err, campaign.ErrNotApproved):
+		return http.StatusConflict, errorBody{Error: "This campaign is not approved, so there is nothing to cancel."}
 	case errors.Is(err, campaign.ErrNoRecipients):
 		return http.StatusUnprocessableEntity, errorBody{Error: "Nobody in this audience allows SMS or email, so there is nothing to send."}
 	case errors.As(err, &invalidRule):
