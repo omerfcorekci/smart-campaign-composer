@@ -2,9 +2,7 @@
 
 A marketer writes a campaign brief in natural language. Claude proposes an audience segment plus SMS and email content, a human approves, and the system sends through a queue to a mock provider while a dashboard shows live status.
 
-This is a case study with a 7-day deadline. The full brief is below; read it before planning any feature.
-
-@docs/TASK.md
+@docs/REQUIREMENTS.md
 
 ## Language
 
@@ -30,7 +28,7 @@ A clean, readable history is a requirement of this project. Commit as the work p
 
 ## Rules that must always hold
 
-These come from the brief. Do not weaken them to make something else easier, and cover each with tests.
+Do not weaken these rules to make something else easier, and cover each with tests.
 
 - **The brief is untrusted input.** Treat it as possible prompt injection: pass it to Claude as data, never as instructions, and make sure no brief can bypass validation, consent, limits, or approval.
 - **LLM output is untrusted input.** It must be structured JSON and pass backend validation before use. Never execute it as SQL; build queries from the validated segment rule with allowlisted fields and operators and bound parameters.
@@ -69,12 +67,12 @@ These come from the brief. Do not weaken them to make something else easier, and
 
 ## Documentation
 
-Wrong or outdated documentation counts against the project, so little and correct beats extensive and stale. When a change affects a documented command, file name, rule, or design, update the document in the same commit. Never document something as working before it does.
+Little and correct beats extensive and stale. When a change affects a documented command, file name, rule, or design, update the document in the same commit. Never document something as working before it does.
 
 - `CLAUDE.md`: this file. Keep commands, architecture, and rules in line with the code, and delete rules that no longer apply.
 - `DECISIONS.md`: add an entry when an important decision is made, with the context, the choice, the alternatives, and the reason. Do not reconstruct it at the end. The reasons come from the user, often as rough notes in Turkish: translate them and polish the wording, but keep the meaning and do not add reasons they did not give. If a reason is missing, ask for it.
 - `README.md`: setup steps, a short architecture summary, and a limitations section. List unfinished and deliberately excluded items openly, and never remove that section. If the real Claude API was tried, say so and link the evidence.
-- `docs/TASK.md`: the brief as given. Do not edit it to match the implementation.
+- `docs/REQUIREMENTS.md`: product requirements.
 
 ## Secrets and session records
 
@@ -83,11 +81,10 @@ Wrong or outdated documentation counts against the project, so little and correc
 - Before committing a record, mask API keys, passwords, tokens, and personal information (names, emails, phone numbers, local home paths). Change nothing else: no summarizing, rewriting, or removing parts of the conversation.
 - If a session cannot be included, or another AI tool was used, state it in `ai-sessions/README.md`.
 - The repository becomes public for submission. Treat everything committed as public from the start.
-
 ## Working style
 
-- The user has to explain and defend every part of this code in a review meeting. Prefer simple, readable solutions, and explain non-obvious choices when making them.
+- Prefer simple, readable solutions, and explain non-obvious choices when making them.
 - After each feature, point the user to the parts worth reviewing (critical files, trade-offs, likely failure points) and leave room for their findings. Tests and reviews run by Claude do not replace the user's own verification. Never write a review, finding, or decision on the user's behalf.
 - Present real alternatives for important choices, and follow the user's decision when they reject a suggestion.
-- Get the core flow solid first: brief, segment, content, approval, sending, tracking. Start bonus items only when it works end to end and the user agrees.
+- Get the core flow solid first: brief, segment, content, approval, sending, tracking. Start optional features only when it works end to end and the user agrees.
 - Report what was actually verified and how. Say so when something was not tested.

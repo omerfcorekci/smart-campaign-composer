@@ -6,11 +6,9 @@ Important technical decisions, with the alternatives considered and the reasons.
 
 **Date:** 2026-12-27
 
-**Context:** The case page names Vue.js, while the more detailed case email leaves the frontend framework to us. Where the two differ, we follow the email (see [docs/TASK.md](docs/TASK.md)).
-
 **Choice:** React.
 
-**Alternatives:** Vue 3, which would match both sources, and Svelte.
+**Alternatives:** Vue 3 and Svelte.
 
 **Reason:** I have prior experience with React.
 
@@ -48,8 +46,6 @@ Important technical decisions, with the alternatives considered and the reasons.
 ## 4. Go for the backend
 
 **Date:** 2026-12-26
-
-**Context:** The brief allows Go or PHP for the backend.
 
 **Choice:** Go.
 
@@ -94,7 +90,7 @@ Important technical decisions, with the alternatives considered and the reasons.
 
 **Alternatives:** Our own queue on the `messages` table, as first planned in decision 2, and Redis with Asynq.
 
-**Trade-offs:** River does not cover everything the brief asks for, so these stay our job:
+**Trade-offs:** River does not cover all requirements, so these stay our job:
 
 - The limit of 100 messages per second per channel is our own limiter in PostgreSQL. We found no rate limit in River, and its global concurrency limits are a paid feature.
 - A job left behind by a crashed worker is rescued after one hour by default, so we shorten that time. A rescued job can run twice, so every send attempt uses the same idempotency key.
