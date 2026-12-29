@@ -2,6 +2,7 @@ package segment
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -17,14 +18,11 @@ const (
 )
 
 func ruleJSON(conditions ...string) string {
-	raw := `{"conditions":[`
-	for i, condition := range conditions {
-		if i > 0 {
-			raw += ","
-		}
-		raw += condition
-	}
-	return raw + `],"unsupported":[]}`
+	return `{"any_of":[` + groupJSON(conditions...) + `],"unsupported":[]}`
+}
+
+func groupJSON(conditions ...string) string {
+	return `{"all_of":[` + strings.Join(conditions, ",") + `]}`
 }
 
 func TestEarlierBuyers(t *testing.T) {
@@ -35,6 +33,7 @@ func TestEarlierBuyers(t *testing.T) {
 		"different periods":       {ruleJSON(cartIn7, noBuyIn30), ""},
 		"different period types":  {ruleJSON(cartIn30, noBuyEver), ""},
 		"a few purchases allowed": {ruleJSON(cartIn30, fewBuysIn30), ""},
+		"several groups":          {`{"any_of":[` + groupJSON(cartIn30, noBuyIn30) + `,` + groupJSON(inAnkara) + `],"unsupported":[]}`, ""},
 		"too many conditions": {
 			ruleJSON(inAnkara, inAnkara, inAnkara, inAnkara, inAnkara, inAnkara, inAnkara, inAnkara, cartIn30, noBuyIn30), "",
 		},

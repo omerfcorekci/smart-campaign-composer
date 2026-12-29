@@ -64,7 +64,12 @@ func (Mock) ProposeSegment(_ context.Context, request SegmentRequest) ([]byte, e
 	if len(conditions) == 0 && everyone.MatchString(brief) {
 		conditions = append(conditions, map[string]any{"type": "all_users"})
 	}
-	return json.Marshal(map[string]any{"conditions": conditions, "unsupported": []string{}})
+	// Always one group: the mock does not understand "or".
+	groups := []map[string]any{}
+	if len(conditions) > 0 {
+		groups = append(groups, map[string]any{"all_of": conditions})
+	}
+	return json.Marshal(map[string]any{"any_of": groups, "unsupported": []string{}})
 }
 
 // StreamContent implements Client. It fills a fixed text with the discount from

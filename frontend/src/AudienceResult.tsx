@@ -58,12 +58,19 @@ export function AudienceResult({ segments, selected, onSelect }: Props) {
         </dl>
 
         <div>
-          <h3 className="font-medium">Users who match all of these</h3>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {rule.conditions.map((condition, index) => (
-              <li key={index}>{describeCondition(condition)}</li>
-            ))}
-          </ul>
+          <h3 className="font-medium">
+            {rule.any_of.length === 1 ? 'Users who match all of these' : 'Users who match at least one of these groups'}
+          </h3>
+          {rule.any_of.map((group, index) => (
+            <div key={index}>
+              {index > 0 && <p className="mt-2 text-muted-foreground">or</p>}
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {group.all_of.map((condition, conditionIndex) => (
+                  <li key={conditionIndex}>{describeCondition(condition)}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
 
         {rule.unsupported.length > 0 && (

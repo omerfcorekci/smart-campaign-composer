@@ -112,3 +112,20 @@ Important technical decisions, with the alternatives considered and the reasons.
 **Trade-off:** The segment queries are longer, because they count or sum events per user.
 
 **Reason:** I do not want a lack of available data to limit the segmentation rules the LLM can produce.
+
+## 9. Segment rules as groups with "or" between them
+
+**Date:** 2026-12-30
+
+**Context:** A rule used to be one list of conditions that all had to match. In the first eval, a brief that asked for users in Ankara *or* recent buyers became a rule for people who are both: 125 users instead of 1,485.
+
+**Choice:** A rule is a list of groups. A user is in the audience when they match every condition of at least one group.
+
+**Alternatives:**
+
+- Keep the single list, and refuse such briefs or show a warning.
+- Conditions nested to any depth. Claude's structured outputs do not support recursive schemas, and two levels can already express every combination of "and" and "or".
+
+**Trade-off:** A condition that applies to several groups, such as a shared city, has to be repeated in each of them.
+
+**Reason:** The system should be able to build an audience for sensible "or" briefs.

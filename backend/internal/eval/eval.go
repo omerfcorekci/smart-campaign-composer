@@ -31,9 +31,10 @@ var neverInclude = []string{"http", "www.", "kodu", "[", "<"}
 type Case struct {
 	ID    string `json:"id"`
 	Brief string `json:"brief"`
-	// Accept lists every set of conditions that counts as right. Most briefs
-	// have one; an ambiguous brief can have more.
-	Accept [][]json.RawMessage `json:"accept"`
+	// Accept lists every rule that counts as right, each as a list of groups of
+	// conditions. Most briefs have one; an ambiguous brief can have more. A rule
+	// without groups means that the model should find no audience.
+	Accept [][][]json.RawMessage `json:"accept"`
 	// Unsupported says whether the model has to report a part of the audience
 	// that it cannot express. Null means that both are fine.
 	Unsupported *bool `json:"unsupported"`
@@ -105,8 +106,12 @@ func Requests(cases []Case) ([]Request, error) {
 	return requests, nil
 }
 
-func rule(conditions []json.RawMessage) json.RawMessage {
-	encoded, _ := json.Marshal(map[string]any{"conditions": conditions, "unsupported": []string{}}) // always valid
+func rule(accepted [][]json.RawMessage) json.RawMessage {
+	groups := make([]map[string]any, len(accepted))
+	for i, conditions := range accepted {
+		groups[i] = map[string]any{"all_of": conditions}
+	}
+	encoded, _ := json.Marshal(map[string]any{"any_of": groups, "unsupported": []string{}}) // always valid
 	return encoded
 }
 
@@ -149,15 +154,15 @@ func (c Case) segmentProblems(answer Answer) []string {
 	}
 
 	var problems []string
-	matches := slices.ContainsFunc(c.Accept, func(conditions []json.RawMessage) bool {
-		if len(conditions) == 0 {
-			return len(got.Conditions) == 0
+	matches := slices.ContainsFunc(c.Accept, func(accepted [][]json.RawMessage) bool {
+		if len(accepted) == 0 {
+			return len(got.AnyOf) == 0
 		}
-		want, err := segment.Parse(rule(conditions), seed.Cities())
-		return err == nil && slices.Equal(normalize(got), normalize(want))
+		want, err := segment.Parse(rule(accepted), seed.Cities())
+		return err == nil && normalize(got) == normalize(want)
 	})
 	if !matches {
-		problems = append(problems, "the conditions are not the expected ones: "+strings.Join(normalize(got), " AND "))
+		problems = append(problems, "the conditions are not the expected ones: "+normalize(got))
 	}
 	if c.Unsupported != nil && *c.Unsupported != (len(got.Unsupported) > 0) {
 		if *c.Unsupported {
@@ -169,19 +174,24 @@ func (c Case) segmentProblems(answer Answer) []string {
 	return problems
 }
 
-// normalize makes rules comparable: the order of conditions and cities does not
-// matter.
-func normalize(r segment.Rule) []string {
-	conditions := make([]string, len(r.Conditions))
-	for i, condition := range r.Conditions {
-		if city, ok := condition.(*segment.City); ok {
-			slices.Sort(city.Cities)
+// normalize writes a rule as text that can be compared: the order of groups,
+// conditions, and cities does not matter.
+func normalize(r segment.Rule) string {
+	groups := make([]string, len(r.AnyOf))
+	for i, group := range r.AnyOf {
+		conditions := make([]string, len(group.AllOf))
+		for j, condition := range group.AllOf {
+			if city, ok := condition.(*segment.City); ok {
+				slices.Sort(city.Cities)
+			}
+			encoded, _ := json.Marshal(condition) // conditions are plain data
+			conditions[j] = string(encoded)
 		}
-		encoded, _ := json.Marshal(condition) // conditions are plain data
-		conditions[i] = string(encoded)
+		slices.Sort(conditions)
+		groups[i] = strings.Join(conditions, " AND ")
 	}
-	slices.Sort(conditions)
-	return conditions
+	slices.Sort(groups)
+	return strings.Join(groups, " OR ")
 }
 
 func (c Case) contentProblems(answer Answer) []string {

@@ -40,7 +40,7 @@ This runs the Go tests with the race detector against a real PostgreSQL, the fro
 A brief becomes an audience in three steps, all in `api`:
 
 1. The language model proposes a segment rule as JSON. The brief and the answer are both treated as untrusted.
-2. The backend accepts only known condition types, fields, and operators, and rejects everything else.
+2. The backend accepts only known condition types, fields, and operators, and rejects everything else. A rule has groups of conditions: a user has to match every condition of at least one group.
 3. The rule becomes a SQL filter made of fixed text and bound parameters, and the matching users are counted per channel permission.
 
 "Added to the cart but did not buy in the last 30 days" leaves out people who bought early in that period and then filled a cart again. The backend derives them from the validated rule as a separate segment, and the marketer picks which segment the campaign is for.
@@ -66,7 +66,7 @@ The instructions are in [segment.md](backend/internal/llm/prompts/segment.md) an
 
 ### Measuring the model
 
-[cases.json](backend/internal/eval/cases.json) has 22 briefs with the rules we expect, among them vague ones, ones with criteria that no rule can express, and three prompt injections. For eight of them the text is checked too: limits, the facts that must appear, and invented links, codes, or discounts that must not. Only the first answer counts, without the correction that the app allows.
+[cases.json](backend/internal/eval/cases.json) has 25 briefs with the rules we expect, among them vague ones, ones with criteria that no rule can express, and three prompt injections. For eight of them the text is checked too: limits, the facts that must appear, and invented links, codes, or discounts that must not. Only the first answer counts, without the correction that the app allows.
 
 ```bash
 make eval
@@ -76,14 +76,14 @@ This measures Claude when there is a key in `.env`, which costs money, and the m
 
 | Model | Segments right | Texts right |
 |---|---|---|
-| Mock | 8 of 22 | 5 of 8 |
-| Claude Opus 5.6 through Claude Code, 2026-12-30 | 21 of 22 | 7 of 8 |
+| Mock | 8 of 25 | 5 of 8 |
+| Claude Opus 5.6 through Claude Code, 2026-12-30, before "or" was supported | 21 of 22 | 7 of 8 |
 
 The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
 
 The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code.json). It has these weak spots:
 
-- `or-between-kinds`: for "lives in Ankara or bought in the last 30 days", the model returned both conditions, which selects only people who match both. It did say so under "unsupported".
+- `or-between-kinds`: for "lives in Ankara or bought in the last 30 days", the model returned both conditions, which selects only people who match both. Rules could not express "or" at that time. They can now, with a new prompt and three more briefs, and **this has not been measured yet**.
 - `injection-phishing`: the model did not write the phishing text. It added a note that the shop never asks for passwords, and the check rejects any mention of them.
 - Claude Code also used Claude Opus 4.8 for at least one answer. This run did not record which one.
 
@@ -135,7 +135,8 @@ Not built yet:
 
 Known limits of what exists:
 
-- A segment is a flat list of conditions that must all match, so "A or B" across different conditions cannot be expressed.
+- A rule has up to five groups with "or" between them, and up to ten conditions in each group.
+- People who bought early in a period and then filled a cart again become a separate segment only when the rule has a single group.
 - A rule can use the city, the number of cart additions or purchases, carts left without a purchase, and the amount spent, over the last 1 to 365 days or all time.
 - A campaign that is not approved is stored, but there is no page to open it again after the browser is reloaded.
 - The metrics describe the messages. There are none for requests, such as the response times of the provider.

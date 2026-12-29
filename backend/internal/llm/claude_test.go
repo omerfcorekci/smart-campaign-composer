@@ -72,9 +72,9 @@ func writeStream(w http.ResponseWriter, stopReason string, chunks ...string) {
 }
 
 func TestClaudeSendsTheBriefAsData(t *testing.T) {
-	fake, claude := newFakeAPI(t, func(w http.ResponseWriter, _ int) { writeMessage(w, "end_turn", `{"conditions":[]}`) })
+	fake, claude := newFakeAPI(t, func(w http.ResponseWriter, _ int) { writeMessage(w, "end_turn", `{"any_of":[]}`) })
 	got, err := claude.ProposeSegment(context.Background(), SegmentRequest{Brief: hostileBrief, Cities: []string{"Ankara"}})
-	if err != nil || string(got) != `{"conditions":[]}` {
+	if err != nil || string(got) != `{"any_of":[]}` {
 		t.Fatalf("got %s, err = %v", got, err)
 	}
 
@@ -96,7 +96,7 @@ func TestClaudeUsesOnlyFinishedAnswers(t *testing.T) {
 		stopReason, text string
 		refused          bool
 	}{
-		"cut off":           {"max_tokens", `{"conditions":[`, false},
+		"cut off":           {"max_tokens", `{"any_of":[`, false},
 		"breaks the schema": {"schema_enforcement_failed", `{}`, false},
 		"refused":           {"refusal", `I cannot help with that.`, true},
 		"no text":           {"end_turn", "", false},

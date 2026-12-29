@@ -159,3 +159,25 @@ func TestApprovedTextCannotChange(t *testing.T) {
 		t.Errorf("stored %+v, want the approved text", got)
 	}
 }
+
+// "A or B" must not weaken the condition that comes before the rule.
+func TestApproveRespectsPermissionsInEveryGroup(t *testing.T) {
+	service, pool, _ := readyToApprove(t)
+	created, err := service.Create(context.Background(), "brief", []byte(`{"any_of":[
+		{"all_of":[{"type":"city","operator":"in","cities":["İstanbul"]}]},
+		{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]}
+	],"unsupported":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SaveContent(context.Background(), created.ID, good); err != nil {
+		t.Fatal(err)
+	}
+	approval, err := service.Approve(context.Background(), created.ID, good)
+	if want := (campaign.Approval{SMS: 2, Email: 3}); err != nil || approval != want {
+		t.Errorf("approval = %+v, err = %v; want %+v", approval, err, want)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM messages m JOIN users u ON u.id = m.user_id WHERE u.first_name = 'Efe'"); n != 0 {
+		t.Errorf("%d messages for a person without permissions", n)
+	}
+}

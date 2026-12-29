@@ -77,35 +77,37 @@ func segmentSchema(cities []string) map[string]any {
 	period := map[string]any{"type": "string", "enum": []string{"last_days", "all_time"}}
 	days := map[string]any{"type": []string{"integer", "null"}, "description": "1 to 365 with last_days, null with all_time"}
 
+	condition := map[string]any{"anyOf": []any{
+		object(field{"type", constant("all_users")}),
+		object(
+			field{"type", constant("city")},
+			field{"operator", map[string]any{"type": "string", "enum": []string{"in", "not_in"}}},
+			field{"cities", map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": cities}}},
+		),
+		object(
+			field{"type", constant("event_count")},
+			field{"event", map[string]any{"type": "string", "enum": []string{"cart_add", "purchase"}}},
+			field{"operator", threshold},
+			field{"count", integer},
+			field{"period", period},
+			field{"days", days},
+		),
+		object(
+			field{"type", constant("purchase_total")},
+			field{"operator", threshold},
+			field{"amount", integer},
+			field{"period", period},
+			field{"days", days},
+		),
+		object(
+			field{"type", constant("abandoned_cart")},
+			field{"period", period},
+			field{"days", days},
+		),
+	}}
+	group := object(field{"all_of", map[string]any{"type": "array", "items": condition}})
 	return object(
-		field{"conditions", map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{
-			object(field{"type", constant("all_users")}),
-			object(
-				field{"type", constant("city")},
-				field{"operator", map[string]any{"type": "string", "enum": []string{"in", "not_in"}}},
-				field{"cities", map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": cities}}},
-			),
-			object(
-				field{"type", constant("event_count")},
-				field{"event", map[string]any{"type": "string", "enum": []string{"cart_add", "purchase"}}},
-				field{"operator", threshold},
-				field{"count", integer},
-				field{"period", period},
-				field{"days", days},
-			),
-			object(
-				field{"type", constant("purchase_total")},
-				field{"operator", threshold},
-				field{"amount", integer},
-				field{"period", period},
-				field{"days", days},
-			),
-			object(
-				field{"type", constant("abandoned_cart")},
-				field{"period", period},
-				field{"days", days},
-			),
-		}}}},
+		field{"any_of", map[string]any{"type": "array", "items": group}},
 		field{"unsupported", map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
 	)
 }

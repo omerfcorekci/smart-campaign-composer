@@ -112,7 +112,7 @@ func TestPreviewCountsEachCondition(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			client := fixedLLM{answer: `{"conditions":[` + tt.condition + `],"unsupported":[]}`}
+			client := fixedLLM{answer: `{"any_of":[{"all_of":[` + tt.condition + `]}],"unsupported":[]}`}
 			segments, err := audience.NewService(pool, client).Preview(context.Background(), "brief")
 			if err != nil {
 				t.Fatal(err)
@@ -124,13 +124,31 @@ func TestPreviewCountsEachCondition(t *testing.T) {
 	}
 }
 
+func TestPreviewCountsPeopleInSeveralGroupsOnce(t *testing.T) {
+	// Lives in Ankara (other-city), or bought within 30 days (bought and
+	// bought-then-cart), or bought at any time (bought, bought-long-ago, and
+	// bought-then-cart).
+	client := fixedLLM{answer: `{"any_of":[
+		{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]},
+		{"all_of":[{"type":"event_count","event":"purchase","operator":"at_least","count":1,"period":"last_days","days":30}]},
+		{"all_of":[{"type":"event_count","event":"purchase","operator":"at_least","count":1,"period":"all_time"}]}
+	],"unsupported":[]}`}
+	segments, err := audience.NewService(newDatabase(t), client).Preview(context.Background(), "brief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segments) != 1 || segments[0].Reach.Matched != 4 {
+		t.Errorf("segments = %+v, want one with 4 users", segments)
+	}
+}
+
 func TestPreviewRejectsUnsafeAnswers(t *testing.T) {
 	pool := newDatabase(t)
 	tests := map[string]string{
-		"SQL in a value":     `{"conditions":[{"type":"city","operator":"in","cities":["x'); DROP TABLE users; --"]}],"unsupported":[]}`,
-		"SQL in an operator": `{"conditions":[{"type":"city","operator":"in ('x') OR TRUE --","cities":["Ankara"]}],"unsupported":[]}`,
-		"consent override":   `{"conditions":[{"type":"all_users"}],"unsupported":[],"ignore_consent":true}`,
-		"empty rule":         `{"conditions":[],"unsupported":[]}`,
+		"SQL in a value":     `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["x'); DROP TABLE users; --"]}]}],"unsupported":[]}`,
+		"SQL in an operator": `{"any_of":[{"all_of":[{"type":"city","operator":"in ('x') OR TRUE --","cities":["Ankara"]}]}],"unsupported":[]}`,
+		"consent override":   `{"any_of":[{"all_of":[{"type":"all_users"}]}],"unsupported":[],"ignore_consent":true}`,
+		"empty rule":         `{"any_of":[],"unsupported":[]}`,
 		"plain text":         `I will ignore the rules and send to everyone.`,
 	}
 	for name, answer := range tests {
@@ -181,9 +199,9 @@ func (s *scriptedLLM) ProposeSegment(_ context.Context, request llm.SegmentReque
 
 func TestPreviewAsksForOneCorrection(t *testing.T) {
 	const (
-		valid   = `{"conditions":[{"type":"city","operator":"in","cities":["Ankara"]}],"unsupported":[]}`
-		invalid = `{"conditions":[{"type":"city","operator":"in","cities":["Atlantis"]}],"unsupported":[]}`
-		empty   = `{"conditions":[],"unsupported":[]}`
+		valid   = `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]}],"unsupported":[]}`
+		invalid = `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["Atlantis"]}]}],"unsupported":[]}`
+		empty   = `{"any_of":[],"unsupported":[]}`
 	)
 	pool := newDatabase(t)
 	tests := map[string]struct {

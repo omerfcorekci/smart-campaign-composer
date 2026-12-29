@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	maxConditions  = 10
+	maxGroups      = 5
+	maxConditions  = 10 // in one group
 	maxCities      = 20
 	maxDays        = 365
 	maxCount       = 1000
@@ -29,7 +30,7 @@ type InvalidError struct{ Reason string }
 
 func (e *InvalidError) Error() string { return "invalid segment rule: " + e.Reason }
 
-// ErrNoConditions is an InvalidError for a rule without conditions. That is how
+// ErrNoConditions is an InvalidError for a rule without groups. That is how
 // the model says that a brief names no audience, so asking again is pointless.
 var ErrNoConditions = &InvalidError{Reason: "it has no conditions"}
 
@@ -37,11 +38,18 @@ func invalid(format string, args ...any) error {
 	return &InvalidError{Reason: fmt.Sprintf(format, args...)}
 }
 
-// Rule selects the users that match every condition.
+// Rule selects the users that match at least one group. Two levels, "any of these
+// groups" and "all of these conditions", can express every combination of "and"
+// and "or" without nesting.
 type Rule struct {
-	Conditions []Condition `json:"conditions"`
+	AnyOf []Group `json:"any_of"`
 	// Unsupported lists the parts of the brief that no condition can express.
 	Unsupported []string `json:"unsupported"`
+}
+
+// Group selects the users that match every condition.
+type Group struct {
+	AllOf []Condition `json:"all_of"`
 }
 
 // Condition is one filter on users.
@@ -99,17 +107,19 @@ type Period struct {
 // rule may use.
 func Parse(raw []byte, cities []string) (Rule, error) {
 	var envelope struct {
-		Conditions  []json.RawMessage `json:"conditions"`
-		Unsupported []string          `json:"unsupported"`
+		AnyOf []struct {
+			AllOf []json.RawMessage `json:"all_of"`
+		} `json:"any_of"`
+		Unsupported []string `json:"unsupported"`
 	}
 	if err := decodeStrict(raw, &envelope); err != nil {
 		return Rule{}, err
 	}
-	if len(envelope.Conditions) == 0 {
+	if len(envelope.AnyOf) == 0 {
 		return Rule{}, ErrNoConditions
 	}
-	if len(envelope.Conditions) > maxConditions {
-		return Rule{}, invalid("it has more than %d conditions", maxConditions)
+	if len(envelope.AnyOf) > maxGroups {
+		return Rule{}, invalid("it has more than %d groups", maxGroups)
 	}
 	if len(envelope.Unsupported) > maxUnsupported {
 		return Rule{}, invalid("it has more than %d unsupported parts", maxUnsupported)
@@ -124,24 +134,57 @@ func Parse(raw []byte, cities []string) (Rule, error) {
 	if rule.Unsupported == nil {
 		rule.Unsupported = []string{}
 	}
-	for i, rawCondition := range envelope.Conditions {
+	for i, rawGroup := range envelope.AnyOf {
+		group, err := parseGroup(rawGroup.AllOf, cities)
+		var rejected *InvalidError
+		if errors.As(err, &rejected) {
+			return Rule{}, invalid("group %d: %s", i+1, rejected.Reason)
+		}
+		if err != nil {
+			return Rule{}, err
+		}
+		if group.selectsEveryone() && len(envelope.AnyOf) > 1 {
+			return Rule{}, invalid("all_users cannot be combined with other groups")
+		}
+		rule.AnyOf = append(rule.AnyOf, group)
+	}
+	return rule, nil
+}
+
+func parseGroup(rawConditions []json.RawMessage, cities []string) (Group, error) {
+	if len(rawConditions) == 0 {
+		// A group that demands nothing would match everyone.
+		return Group{}, invalid("it has no conditions")
+	}
+	if len(rawConditions) > maxConditions {
+		return Group{}, invalid("it has more than %d conditions", maxConditions)
+	}
+	var group Group
+	for i, rawCondition := range rawConditions {
 		condition, err := parseCondition(rawCondition)
 		if err == nil {
 			err = condition.validate(cities)
 		}
 		var rejected *InvalidError
 		if errors.As(err, &rejected) {
-			return Rule{}, invalid("condition %d: %s", i+1, rejected.Reason)
+			return Group{}, invalid("condition %d: %s", i+1, rejected.Reason)
 		}
 		if err != nil {
-			return Rule{}, err
+			return Group{}, err
 		}
-		if _, everyone := condition.(*AllUsers); everyone && len(envelope.Conditions) > 1 {
-			return Rule{}, invalid("all_users cannot be combined with other conditions")
-		}
-		rule.Conditions = append(rule.Conditions, condition)
+		group.AllOf = append(group.AllOf, condition)
 	}
-	return rule, nil
+	if group.selectsEveryone() && len(group.AllOf) > 1 {
+		return Group{}, invalid("all_users cannot be combined with other conditions")
+	}
+	return group, nil
+}
+
+func (g Group) selectsEveryone() bool {
+	return slices.ContainsFunc(g.AllOf, func(condition Condition) bool {
+		_, everyone := condition.(*AllUsers)
+		return everyone
+	})
 }
 
 func parseCondition(raw json.RawMessage) (Condition, error) {

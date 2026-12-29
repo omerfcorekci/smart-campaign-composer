@@ -20,11 +20,17 @@ func (a *arguments) add(value any) string {
 // The rule must come from Parse.
 func (r Rule) SQL() (where string, args []any) {
 	var bound arguments
-	parts := make([]string, len(r.Conditions))
-	for i, condition := range r.Conditions {
-		parts[i] = condition.sql(&bound)
+	groups := make([]string, len(r.AnyOf))
+	for i, group := range r.AnyOf {
+		conditions := make([]string, len(group.AllOf))
+		for j, condition := range group.AllOf {
+			conditions[j] = condition.sql(&bound)
+		}
+		groups[i] = "(" + strings.Join(conditions, " AND ") + ")"
 	}
-	return strings.Join(parts, " AND "), bound.values
+	// The outer parentheses matter: the caller may add more conditions with
+	// AND, which binds tighter than OR.
+	return "(" + strings.Join(groups, " OR ") + ")", bound.values
 }
 
 func (c *AllUsers) sql(*arguments) string { return "TRUE" }

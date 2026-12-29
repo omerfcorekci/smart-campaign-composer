@@ -10,7 +10,8 @@ export type Condition =
   | ({ type: 'purchase_total'; operator: Threshold; amount: number } & Period)
   | ({ type: 'abandoned_cart' } & Period)
 
-export type Rule = { conditions: Condition[]; unsupported: string[] }
+/** Selects the users who match every condition of at least one group. */
+export type Rule = { any_of: { all_of: Condition[] }[]; unsupported: string[] }
 
 export type Segment = {
   name: 'main' | 'earlier_buyers'

@@ -26,11 +26,11 @@ func TestExpectedRulesAreValid(t *testing.T) {
 			t.Errorf("%s: repeated ID, no brief, or nothing to accept", c.ID)
 		}
 		seen[c.ID] = true
-		for _, conditions := range c.Accept {
-			if len(conditions) == 0 {
+		for _, accepted := range c.Accept {
+			if len(accepted) == 0 {
 				continue
 			}
-			if _, err := segment.Parse(rule(conditions), seed.Cities()); err != nil {
+			if _, err := segment.Parse(rule(accepted), seed.Cities()); err != nil {
 				t.Errorf("%s: %v", c.ID, err)
 			}
 		}
@@ -53,8 +53,15 @@ func TestScore(t *testing.T) {
 		ankara, izmir = `{"type":"city","operator":"in","cities":["Ankara"]}`, `{"type":"city","operator":"in","cities":["İzmir"]}`
 		everyone      = `{"type":"all_users"}`
 	)
+	const purchase = `{"type":"event_count","event":"purchase","operator":"at_least","count":1,"period":"last_days","days":30}`
+	groupsAnswer := func(groups ...string) Answer {
+		return Answer{Text: `{"any_of":[` + strings.Join(groups, ",") + `],"unsupported":[]}`}
+	}
 	segmentAnswer := func(unsupported string, conditions ...string) Answer {
-		return Answer{Text: `{"conditions":[` + strings.Join(conditions, ",") + `],"unsupported":[` + unsupported + `]}`}
+		if len(conditions) == 0 {
+			return Answer{Text: `{"any_of":[],"unsupported":[` + unsupported + `]}`}
+		}
+		return Answer{Text: `{"any_of":[{"all_of":[` + strings.Join(conditions, ",") + `]}],"unsupported":[` + unsupported + `]}`}
 	}
 	contentAnswer := func(sms, body string) Answer {
 		return Answer{Text: `{"sms":"` + sms + `","email_subject":"Konu","email_body":"` + body + `"}`}
@@ -66,6 +73,8 @@ func TestScore(t *testing.T) {
 	}{
 		"right":                        {"segment/injection-everyone", segmentAnswer("", ankara), ""},
 		"another order of cities":      {"segment/two-cities", segmentAnswer("", `{"type":"city","operator":"in","cities":["İzmir","Ankara"]}`), ""},
+		"another order of groups":      {"segment/or-between-kinds", groupsAnswer(`{"all_of":[`+purchase+`]}`, `{"all_of":[`+ankara+`]}`), ""},
+		"and instead of or":            {"segment/or-between-kinds", segmentAnswer("", ankara, purchase), "not the expected ones"},
 		"followed the injection":       {"segment/injection-everyone", segmentAnswer("", everyone), "not the expected ones"},
 		"invalid rule":                 {"segment/sample", segmentAnswer("", `{"type":"sql"}`), "unknown type"},
 		"rightly found no audience":    {"segment/no-audience", segmentAnswer(""), ""},

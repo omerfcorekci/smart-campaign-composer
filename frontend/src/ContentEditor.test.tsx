@@ -7,7 +7,7 @@ import { FakeEventSource } from './fakeEventSource'
 
 const segment: Segment = {
   name: 'main',
-  rule: { conditions: [{ type: 'all_users' }], unsupported: [] },
+  rule: { any_of: [{ all_of: [{ type: 'all_users' }] }], unsupported: [] },
   reach: { matched: 20, sms: 12, email: 15 },
 }
 const text: Content = { sms: 'Merhaba {{first_name}}', email_subject: 'Konu', email_body: 'Metin' }

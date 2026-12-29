@@ -7,7 +7,7 @@ import type { Segment } from './api'
 const main: Segment = {
   name: 'main',
   rule: {
-    conditions: [{ type: 'city', operator: 'in', cities: ['İstanbul'] }],
+    any_of: [{ all_of: [{ type: 'city', operator: 'in', cities: ['İstanbul'] }] }],
     unsupported: ['yaşı 30 üstü'],
   },
   reach: { matched: 1256, sms: 870, email: 1001 },
@@ -15,7 +15,7 @@ const main: Segment = {
 
 const earlierBuyers: Segment = {
   name: 'earlier_buyers',
-  rule: { conditions: [{ type: 'abandoned_cart', period: 'all_time' }], unsupported: [] },
+  rule: { any_of: [{ all_of: [{ type: 'abandoned_cart', period: 'all_time' }] }], unsupported: [] },
   reach: { matched: 42, sms: 30, email: 31 },
 }
 
@@ -71,6 +71,24 @@ test('shows the audience for a brief, then hides it when the brief changes', asy
 
   fireEvent.change(screen.getByLabelText('Campaign brief'), { target: { value: 'Ankara' } })
   expect(screen.queryByText('1,256')).toBeNull()
+})
+
+test('shows groups with an "or" between them', async () => {
+  const either: Segment = {
+    ...main,
+    rule: {
+      any_of: [
+        { all_of: [{ type: 'city', operator: 'in', cities: ['Ankara'] }] },
+        { all_of: [{ type: 'abandoned_cart', period: 'all_time' }] },
+      ],
+      unsupported: [],
+    },
+  }
+  renderApp({ preview: () => Response.json({ segments: [either] }) })
+  submitBrief('Ankara’dakilere veya sepetini bırakanlara')
+  expect(await screen.findByText('Users who match at least one of these groups')).toBeTruthy()
+  expect(screen.getAllByText('or')).toHaveLength(1)
+  expect(screen.getByText('Lives in Ankara')).toBeTruthy()
 })
 
 test('keeps earlier buyers apart until the marketer picks them', async () => {

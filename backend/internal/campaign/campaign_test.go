@@ -19,7 +19,7 @@ import (
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/segment"
 )
 
-const rule = `{"conditions":[{"type":"city","operator":"in","cities":["Ankara"]}],"unsupported":[]}`
+const rule = `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["Ankara"]}]}],"unsupported":[]}`
 
 var good = content.Content{SMS: "Merhaba {{first_name}}", EmailSubject: "Konu", EmailBody: "Metin"}
 
@@ -97,8 +97,8 @@ func TestCreateValidatesTheRuleFromTheBrowser(t *testing.T) {
 	service, _, _ := setup(t, &scriptedLLM{})
 	for name, raw := range map[string]string{
 		"missing":      ``,
-		"SQL injected": `{"conditions":[{"type":"city","operator":"in","cities":["x') OR TRUE --"]}],"unsupported":[]}`,
-		"empty":        `{"conditions":[],"unsupported":[]}`,
+		"SQL injected": `{"any_of":[{"all_of":[{"type":"city","operator":"in","cities":["x') OR TRUE --"]}]}],"unsupported":[]}`,
+		"empty":        `{"any_of":[],"unsupported":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := service.Create(context.Background(), "brief", []byte(raw))
