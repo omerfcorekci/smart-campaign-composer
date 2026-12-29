@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from '@/App'
 import type { Segment } from './api'
@@ -19,9 +19,10 @@ const earlierBuyers: Segment = {
   reach: { matched: 42, sms: 30, email: 31 },
 }
 
-function renderApp(answers: { ready?: () => Response; preview?: () => Response }) {
+function renderApp(answers: { ready?: () => Response; preview?: () => Response; model?: string }) {
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/api/readyz') return (answers.ready ?? (() => new Response('{}')))()
+    if (url === '/api/info') return Response.json({ language_model: answers.model ?? 'mock' })
     return answers.preview!()
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -95,6 +96,16 @@ test('shows a general message when a proxy answers instead of the API', async ()
   renderApp({ preview: () => new Response('<h1>502</h1>', { status: 502 }) })
   submitBrief('Merhaba')
   expect((await screen.findByRole('alert')).textContent).toContain('did not answer as expected')
+})
+
+test('says when a mock stands in for Claude', async () => {
+  renderApp({})
+  expect(await screen.findByText(/A mock model stands in for Claude/)).toBeTruthy()
+  cleanup()
+
+  const fetchMock = renderApp({ model: 'claude-opus-5-6' })
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/info')).toBe(true))
+  expect(screen.queryByText(/A mock model stands in for Claude/)).toBeNull()
 })
 
 test('cannot submit an empty brief', () => {

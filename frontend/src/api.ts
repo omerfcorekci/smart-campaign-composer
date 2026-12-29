@@ -45,6 +45,13 @@ export class ApiError extends Error {
   }
 }
 
+/** The name of the model, or "mock". */
+export async function fetchLanguageModel(): Promise<string> {
+  const response = await send('GET', '/api/info')
+  const body: { language_model: string } = await response.json()
+  return body.language_model
+}
+
 export async function fetchReadiness(): Promise<boolean> {
   const response = await fetch('/api/readyz')
   return response.ok

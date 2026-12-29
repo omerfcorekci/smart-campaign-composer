@@ -47,7 +47,8 @@ func run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"database": pool.Ping})
 
-	client := llm.Mock{ChunkDelay: 15 * time.Millisecond}
+	client, model := llm.New(os.Getenv("ANTHROPIC_API_KEY"), config.Getenv("ANTHROPIC_MODEL", llm.DefaultModel))
+	slog.Info("language model", "name", model)
 	audiences := audience.NewService(pool, client)
 	// Without queues this client only adds jobs. The worker runs them.
 	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
@@ -55,6 +56,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	api.Register(mux, audiences, campaign.NewService(pool, client, audiences, queue))
+	mux.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) {
+		httpserver.WriteJSON(w, http.StatusOK, map[string]string{"language_model": model})
+	})
 	api.RegisterTracking(mux, tracking.NewService(pool), time.Second, ctx.Done())
 
 	return httpserver.Run(ctx, config.Getenv("HTTP_ADDR", ":8080"), mux)

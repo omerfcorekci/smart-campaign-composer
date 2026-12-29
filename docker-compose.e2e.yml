@@ -3,6 +3,11 @@
 name: smart-campaign-composer-e2e
 
 services:
+  # Always the mock language model, also when there is a .env file.
+  api:
+    environment:
+      ANTHROPIC_API_KEY: ""
+
   # No published ports, so the tests can run next to a running app.
   provider:
     ports: !reset []
