@@ -1,13 +1,21 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { DeliveryStatus } from './api'
 import { DeliveryProgress } from './DeliveryProgress'
 import { FakeEventSource } from './fakeEventSource'
 
 const status = (pending: number): DeliveryStatus => ({
-  sms: { pending, sent: 1500 - pending, failed: 2, skipped: 3 },
-  email: { pending: 0, sent: 10, failed: 0, skipped: 0 },
+  sms: { pending, sent: 1500 - pending, failed: 2, skipped: 3, canceled: 0 },
+  email: { pending: 0, sent: 10, failed: 0, skipped: 0, canceled: 0 },
 })
+
+const renderProgress = (sendAt: string | null = null) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DeliveryProgress campaignId={7} sendAt={sendAt} />
+    </QueryClientProvider>,
+  )
 
 const channel = (name: string) => within(screen.getByRole('region', { name: `${name} delivery` }))
 
@@ -19,7 +27,7 @@ afterEach(() => {
 })
 
 test('follows the delivery and stops when it is finished', () => {
-  render(<DeliveryProgress campaignId={7} />)
+  renderProgress()
   expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
 
   act(() => FakeEventSource.last.send(status(500)))
@@ -33,7 +41,7 @@ test('follows the delivery and stops when it is finished', () => {
 })
 
 test('keeps the last numbers while the browser reconnects', () => {
-  render(<DeliveryProgress campaignId={7} />)
+  renderProgress()
   act(() => FakeEventSource.last.send(status(500)))
   act(() => FakeEventSource.last.fail(0))
   expect(screen.getByText(/Connection lost/)).toBeTruthy()
@@ -46,7 +54,7 @@ test('keeps the last numbers while the browser reconnects', () => {
 
 test('connects again when the browser gives up', () => {
   vi.useFakeTimers()
-  const view = render(<DeliveryProgress campaignId={7} />)
+  const view = renderProgress()
   act(() => FakeEventSource.last.fail(FakeEventSource.CLOSED))
   act(() => vi.advanceTimersByTime(3000))
   expect(FakeEventSource.all).toHaveLength(2)
@@ -55,4 +63,32 @@ test('connects again when the browser gives up', () => {
   view.unmount()
   act(() => vi.advanceTimersByTime(10_000))
   expect(FakeEventSource.all).toHaveLength(2)
+})
+
+test('stops what is not sent yet, after a question', async () => {
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ canceled: 500 }))
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('confirm', confirm)
+  renderProgress()
+  act(() => FakeEventSource.last.send(status(500)))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Stop sending' }))
+  expect(fetchMock).not.toHaveBeenCalled()
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Stop sending' }))
+  await waitFor(() => expect(fetchMock.mock.calls[0][0]).toBe('/api/campaigns/7/cancellation'))
+
+  const stopped = status(0)
+  act(() => FakeEventSource.last.send({ ...stopped, sms: { ...stopped.sms, sent: 1000, canceled: 500 } }))
+  expect(channel('SMS').getByText('Canceled')).toBeTruthy()
+  expect(channel('Email').queryByText('Canceled')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('shows when a campaign is scheduled', () => {
+  renderProgress(new Date(Date.now() + 86_400_000).toISOString())
+  act(() => FakeEventSource.last.send(status(500)))
+  expect(screen.getByText(/Scheduled for/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Cancel campaign' })).toBeTruthy()
 })

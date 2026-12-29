@@ -74,20 +74,32 @@ export async function saveContent(id: number, content: Content): Promise<Content
   return response.json()
 }
 
-export type Approval = { sms: number; email: number }
+/** send_at is null when the campaign goes out right after the approval. */
+export type Approval = { sms: number; email: number; send_at: string | null }
 
 /** Approves exactly this text. The backend refuses if it has stored another one. */
-export async function approveCampaign(id: number, seen: Content): Promise<Approval> {
-  const response = await send('POST', `/api/campaigns/${id}/approval`, seen)
+export async function approveCampaign(id: number, content: Content, sendAt: Date | null): Promise<Approval> {
+  const response = await send('POST', `/api/campaigns/${id}/approval`, { content, send_at: sendAt })
   return response.json()
 }
 
-export type ChannelCounts = { pending: number; sent: number; failed: number; skipped: number }
+/** Stops every message that has not been sent yet. */
+export async function cancelCampaign(id: number): Promise<void> {
+  await send('POST', `/api/campaigns/${id}/cancellation`)
+}
+
+export type ChannelCounts = { pending: number; sent: number; failed: number; skipped: number; canceled: number }
 export type DeliveryStatus = { sms: ChannelCounts; email: ChannelCounts }
 
 export const isFinished = (status: DeliveryStatus) => status.sms.pending === 0 && status.email.pending === 0
 
-export type ApprovedCampaign = { id: number; brief: string; approved_at: string; status: DeliveryStatus }
+export type ApprovedCampaign = {
+  id: number
+  brief: string
+  approved_at: string
+  send_at: string | null
+  status: DeliveryStatus
+}
 
 export async function listCampaigns(): Promise<ApprovedCampaign[]> {
   const response = await send('GET', '/api/campaigns')

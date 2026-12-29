@@ -92,6 +92,8 @@ The second row is such a local run, **not a run with the Claude API**. All answe
 
 An approval contains the text the person saw. In one transaction, the backend compares it with the stored text, freezes the recipients, writes one row per person and channel to `messages`, and adds a River job for each. Approving twice changes nothing.
 
+An approval can also name a time up to 90 days ahead. The recipients and the text are frozen at the approval, and the jobs wait in the queue until then. **Stop sending** cancels everything that has not been sent yet, before or during the delivery.
+
 For each job, a worker waits for a free slot, reads the message and the person's current permission, sends, and stores the result:
 
 | Situation | What happens |
@@ -144,5 +146,7 @@ Known limits of what exists:
 - Each open delivery page reads the counts once per second. That is fine for a team, not for thousands of viewers.
 - The provider can only recognize a repeat while it remembers the key. The mock keeps its keys in memory, so restarting it in the middle of a campaign could cause a second delivery.
 - A message that failed after five attempts cannot be sent again. If its last answer was lost, it may have been delivered; the stored error says so.
+- The audience of a scheduled campaign is chosen at the approval. Someone who buys before the send time still gets the reminder. Permissions are checked again when it is sent.
+- A message that is canceled while the provider's answer is missing may have arrived. The dashboard counts it as canceled, and its stored error says that there was no answer.
 - There is no screen to withdraw a permission. It takes effect when `users.sms_consent` or `users.email_consent` changes, up to the moment just before the request.
 - The seed history ends on the day the database is created. If it gets old, `docker compose down -v` followed by `docker compose up` creates it again.

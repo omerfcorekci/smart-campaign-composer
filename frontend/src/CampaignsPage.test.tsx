@@ -5,10 +5,10 @@ import type { ApprovedCampaign, ChannelCounts } from './api'
 import { CampaignsPage } from './CampaignsPage'
 import { FakeEventSource } from './fakeEventSource'
 
-const counts = (sent: number, pending = 0): ChannelCounts => ({ sent, pending, failed: 0, skipped: 0 })
+const counts = (sent: number, pending = 0): ChannelCounts => ({ sent, pending, failed: 0, skipped: 0, canceled: 0 })
 const campaigns: ApprovedCampaign[] = [
-  { id: 8, brief: 'Yeni', approved_at: '2026-12-30T10:00:00Z', status: { sms: counts(1, 40), email: counts(2, 2) } },
-  { id: 7, brief: 'Eski', approved_at: '2026-12-29T10:00:00Z', status: { sms: counts(1000), email: counts(500) } },
+  { id: 8, brief: 'Yeni', approved_at: '2026-12-30T10:00:00Z', send_at: null, status: { sms: counts(1, 40), email: counts(2, 2) } },
+  { id: 7, brief: 'Eski', approved_at: '2026-12-29T10:00:00Z', send_at: null, status: { sms: counts(1000), email: counts(500) } },
 ]
 
 function renderPage(answer: () => Response, selectedId?: number) {
@@ -32,6 +32,12 @@ test('lists the campaigns and follows the newest one', async () => {
   expect((await screen.findByRole('link', { name: /Yeni/ })).textContent).toContain('42 waiting')
   expect(screen.getByRole('link', { name: /Eski/ }).textContent).toContain('1,500 sent')
   expect(FakeEventSource.last.url).toBe('/api/campaigns/8/events')
+})
+
+test('marks a campaign that is still to come', async () => {
+  const later = new Date(Date.now() + 86_400_000).toISOString()
+  renderPage(() => Response.json({ campaigns: [{ ...campaigns[0], send_at: later }] }))
+  expect((await screen.findByRole('link', { name: /Yeni/ })).textContent).toContain('scheduled for')
 })
 
 test('follows the campaign from the address', async () => {

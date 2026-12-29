@@ -150,7 +150,7 @@ test('stops the model when the editor is closed', async () => {
 
 test('approves exactly the saved text, locks it, and follows the delivery', async () => {
   FakeEventSource.install()
-  const editor = renderEditor({ approve: () => Response.json({ sms: 12, email: 15 }) })
+  const editor = renderEditor({ approve: () => Response.json({ sms: 12, email: 15, send_at: null }) })
   await editor.write()
   editor.push(sse('done', text))
   await screen.findByText('Saved')
@@ -159,14 +159,14 @@ test('approves exactly the saved text, locks it, and follows the delivery', asyn
   const confirm = vi.fn(() => false)
   vi.stubGlobal('confirm', confirm)
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
-  expect(confirm).toHaveBeenCalledWith('Send about 12 SMS and 15 emails? This cannot be undone.')
+  expect(confirm).toHaveBeenCalledWith('Send about 12 SMS and 15 emails now? Sent messages cannot be taken back.')
   expect(editor.fetchMock.mock.calls.some(([url]) => url.endsWith('/approval'))).toBe(false)
 
   confirm.mockReturnValue(true)
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   expect(await screen.findByText('Approved. 12 SMS and 15 emails are queued.')).toBeTruthy()
   const [, init] = editor.fetchMock.mock.calls.find(([url]) => url === '/api/campaigns/7/approval')!
-  expect(JSON.parse(init.body as string)).toEqual(text)
+  expect(JSON.parse(init.body as string)).toEqual({ content: text, send_at: null })
   expect(field('SMS').readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
   expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
@@ -190,4 +190,28 @@ test('stays editable when the approval is refused', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Approve and send' }))
   expect((await screen.findByRole('alert')).textContent).toBe('Nothing was sent.')
   expect(field('SMS').readOnly).toBe(false)
+})
+
+test('approves for a later time', async () => {
+  FakeEventSource.install()
+  const sendAt = '2027-01-02T09:00'
+  const editor = renderEditor({
+    approve: () => Response.json({ sms: 12, email: 15, send_at: new Date(sendAt).toISOString() }),
+  })
+  await editor.write()
+  editor.push(sse('done', text))
+  await screen.findByText('Saved')
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Send later' }))
+  const approve = screen.getByRole<HTMLButtonElement>('button', { name: 'Approve and schedule' })
+  expect(approve.disabled).toBe(true) // no time yet
+  fireEvent.change(screen.getByLabelText('Send time'), { target: { value: sendAt } })
+  const confirm = vi.fn(() => true)
+  vi.stubGlobal('confirm', confirm)
+  fireEvent.click(approve)
+
+  expect(await screen.findByText(/will be sent on Jan 2, 2027/)).toBeTruthy()
+  expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('emails on Jan 2, 2027')])
+  const [, init] = editor.fetchMock.mock.calls.find(([url]) => url.endsWith('/approval'))!
+  expect(JSON.parse(init.body as string).send_at).toBe(new Date(sendAt).toISOString())
 })

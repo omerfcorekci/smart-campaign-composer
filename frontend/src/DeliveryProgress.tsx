@@ -1,4 +1,7 @@
-import type { ChannelCounts } from './api'
+import { useMutation } from '@tanstack/react-query'
+import { cancelCampaign, type ChannelCounts, isFinished } from './api'
+import { Button } from './components/ui/button'
+import { formatTime, isFuture } from './time'
 import { useDelivery } from './useDelivery'
 
 const number = new Intl.NumberFormat('en')
@@ -7,13 +10,22 @@ const number = new Intl.NumberFormat('en')
 const states: { name: keyof ChannelCounts; label: string; sign: string; color: string }[] = [
   { name: 'sent', label: 'Sent', sign: '✓', color: 'bg-status-sent' },
   { name: 'skipped', label: 'Skipped', sign: '–', color: 'bg-status-skipped' },
+  { name: 'canceled', label: 'Canceled', sign: '■', color: 'bg-status-canceled' },
   { name: 'failed', label: 'Failed', sign: '✕', color: 'bg-status-failed' },
   { name: 'pending', label: 'Waiting', sign: '…', color: 'bg-status-pending' },
 ]
 
 /** Shows how far the delivery of a campaign is, and keeps it up to date. */
-export function DeliveryProgress({ campaignId }: { campaignId: number }) {
+export function DeliveryProgress({ campaignId, sendAt }: { campaignId: number; sendAt: string | null }) {
   const { status, connected } = useDelivery(campaignId)
+  const cancel = useMutation({ mutationFn: () => cancelCampaign(campaignId) })
+  const scheduled = isFuture(sendAt)
+
+  function confirmCancel() {
+    const question = scheduled ? 'Cancel this campaign?' : 'Stop all messages that have not been sent yet?'
+    if (window.confirm(question)) cancel.mutate()
+  }
+
   return (
     <div className="space-y-5">
       {!connected && (
@@ -24,12 +36,24 @@ export function DeliveryProgress({ campaignId }: { campaignId: number }) {
       {!status && connected && <p className="text-muted-foreground">Loading the delivery…</p>}
       {status && (
         <>
+          {scheduled && !isFinished(status) && <p className="font-medium">Scheduled for {formatTime(sendAt)}</p>}
           <Channel name="SMS" counts={status.sms} />
           <Channel name="Email" counts={status.email} />
           <p className="text-xs text-muted-foreground">
             Skipped: the person withdrew permission after the approval. Failed: the provider refused the message, or did not
-            answer after several attempts.
+            answer after several attempts. Canceled: stopped before it was sent, or while the provider's answer was missing. In
+            that rare case it may still have arrived.
           </p>
+          {!isFinished(status) && (
+            <Button variant="destructive" onClick={confirmCancel} disabled={cancel.isPending}>
+              {scheduled ? 'Cancel campaign' : 'Stop sending'}
+            </Button>
+          )}
+          {cancel.isError && (
+            <p role="alert" className="text-destructive">
+              {cancel.error.message}
+            </p>
+          )}
         </>
       )}
     </div>
@@ -38,7 +62,9 @@ export function DeliveryProgress({ campaignId }: { campaignId: number }) {
 
 function Channel({ name, counts }: { name: string; counts: ChannelCounts }) {
   const total = states.reduce((sum, state) => sum + counts[state.name], 0)
-  const summary = states.map((state) => `${counts[state.name]} ${state.label.toLowerCase()}`).join(', ')
+  // Few campaigns are canceled, so that state only shows up when it is needed.
+  const visible = states.filter((state) => state.name !== 'canceled' || counts.canceled > 0)
+  const summary = visible.map((state) => `${counts[state.name]} ${state.label.toLowerCase()}`).join(', ')
   return (
     <section aria-label={`${name} delivery`}>
       <div className="flex items-baseline justify-between">
@@ -60,7 +86,7 @@ function Channel({ name, counts }: { name: string; counts: ChannelCounts }) {
           ))}
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {states.map((state) => (
+        {visible.map((state) => (
           <div key={state.name} className="flex flex-col-reverse justify-end">
             <dt className="flex items-center gap-1.5 text-muted-foreground">
               <span aria-hidden className={`size-2 rounded-full ${state.color}`} />

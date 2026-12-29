@@ -20,6 +20,7 @@ import { Textarea } from './components/ui/textarea'
 import { DeliveryProgress } from './DeliveryProgress'
 import { longestLength } from './longestLength'
 import { MessagePreview } from './MessagePreview'
+import { formatTime, toInputValue } from './time'
 
 const EMPTY: Content = { sms: '', email_subject: '', email_body: '' }
 
@@ -37,6 +38,8 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   const [writing, setWriting] = useState(false)
   const [problems, setProblems] = useState<Problem[]>([])
   const [error, setError] = useState<string>()
+  const [later, setLater] = useState(false)
+  const [sendAt, setSendAt] = useState('') // value of the datetime-local input
 
   // Leaving the editor also stops the model.
   const running = useRef<AbortController>(undefined)
@@ -85,7 +88,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
   })
 
   const approve = useMutation({
-    mutationFn: (seen: Content) => approveCampaign(campaign!.id, seen),
+    mutationFn: (time: Date | null) => approveCampaign(campaign!.id, text, time),
     onMutate: () => {
       setError(undefined)
       setProblems([])
@@ -95,8 +98,11 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
 
   function confirmApproval() {
     const { sms, email } = segment.reach
-    const question = `Send about ${sms} SMS and ${email} emails? This cannot be undone.`
-    if (window.confirm(question)) approve.mutate(text)
+    const time = later ? new Date(sendAt) : null
+    const question = time
+      ? `Send about ${sms} SMS and ${email} emails on ${formatTime(time)}?`
+      : `Send about ${sms} SMS and ${email} emails now? Sent messages cannot be taken back.`
+    if (window.confirm(question)) approve.mutate(time)
   }
 
   function change(field: ContentField, value: string) {
@@ -151,11 +157,35 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
 
         {started && !writing && !approve.isSuccess && (
           <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                checked={later}
+                onChange={(event) => setLater(event.target.checked)}
+              />
+              Send later
+            </label>
+            {later && (
+              <Input
+                type="datetime-local"
+                aria-label="Send time"
+                className="w-auto"
+                min={toInputValue(new Date())}
+                value={sendAt}
+                onChange={(event) => setSendAt(event.target.value)}
+              />
+            )}
+          </div>
+        )}
+
+        {started && !writing && !approve.isSuccess && (
+          <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={() => save.mutate(text)} disabled={isSaved || busy}>
               {save.isPending ? 'Saving…' : 'Save changes'}
             </Button>
-            <Button onClick={confirmApproval} disabled={!isSaved || busy}>
-              {approve.isPending ? 'Approving…' : 'Approve and send'}
+            <Button onClick={confirmApproval} disabled={!isSaved || busy || (later && sendAt === '')}>
+              {approve.isPending ? 'Approving…' : later ? 'Approve and schedule' : 'Approve and send'}
             </Button>
             <span role="status" className="text-muted-foreground">
               {isSaved ? 'Saved' : 'Save your changes before you approve.'}
@@ -165,10 +195,11 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
 
         {approve.data && (
           <p role="status" className="font-medium">
-            Approved. {approve.data.sms} SMS and {approve.data.email} emails are queued.
+            Approved. {approve.data.sms} SMS and {approve.data.email} emails{' '}
+            {approve.data.send_at ? `will be sent on ${formatTime(approve.data.send_at)}` : 'are queued'}.
           </p>
         )}
-        {approve.data && campaign && <DeliveryProgress campaignId={campaign.id} />}
+        {approve.data && campaign && <DeliveryProgress campaignId={campaign.id} sendAt={approve.data.send_at} />}
       </CardContent>
     </Card>
   )
