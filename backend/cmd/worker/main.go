@@ -1,9 +1,10 @@
-// Command worker sends approved messages to the provider. It has no jobs yet and
-// only reports its health.
+// Command worker sends approved messages to the provider. Several copies can run
+// at the same time.
 package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/config"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/database"
+	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/delivery"
 	"github.com/omerfcorekci/smart-campaign-composer/backend/internal/httpserver"
 )
 
@@ -26,15 +28,33 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	url, err := config.Require("DATABASE_URL")
+	databaseURL, err := config.Require("DATABASE_URL")
 	if err != nil {
 		return err
 	}
-	pool, err := database.Open(ctx, url)
+	providerURL, err := config.Require("PROVIDER_URL")
+	if err != nil {
+		return err
+	}
+	pool, err := database.Open(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+
+	provider, err := delivery.NewClient(ctx, providerURL)
+	if err != nil {
+		return err
+	}
+	queue, err := delivery.NewQueue(pool, provider)
+	if err != nil {
+		return err
+	}
+	// Cancelling ctx lets running sends finish before Stopped closes.
+	if err := queue.Start(ctx); err != nil {
+		return fmt.Errorf("start queue: %w", err)
+	}
+	defer func() { <-queue.Stopped() }()
 
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"database": pool.Ping})

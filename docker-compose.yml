@@ -3,6 +3,8 @@
 x-backend: &backend
   build: ./backend
   image: smart-campaign-composer-backend
+  # A crashed service starts again; a stopped one stays stopped.
+  restart: on-failure
 
 x-readiness: &readiness
   interval: 5s
@@ -27,6 +29,7 @@ services:
   migrate:
     <<: *backend
     command: migrate
+    restart: "no"
     environment: &database
       DATABASE_URL: postgres://composer:composer@postgres:5432/composer?sslmode=disable
     depends_on:
@@ -47,7 +50,12 @@ services:
   worker:
     <<: *backend
     command: worker
-    environment: *database
+    # Two copies by default. Add more with --scale worker=4.
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgres://composer:composer@postgres:5432/composer?sslmode=disable&pool_max_conns=20
+      PROVIDER_URL: http://provider:8081
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -61,12 +69,16 @@ services:
   provider:
     <<: *backend
     command: provider
+    # Traffic counters: http://localhost:8081/stats
+    ports:
+      - "127.0.0.1:8081:8081"
     healthcheck:
       <<: *readiness
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
 
   web:
     build: ./frontend
+    restart: on-failure
     ports:
       - "127.0.0.1:3000:80"
     depends_on:
