@@ -68,7 +68,7 @@ Do not weaken these rules to make something else easier, and cover each with tes
 - `backend/internal/segment`: the only way from a rule to SQL. A new condition needs its type, validation, SQL, and tests for accepted and rejected input here, and its text in `frontend/src/describeCondition.ts`.
 - `backend/internal/content`: checks for campaign text. Text from the model and from an edit goes through the same `Validate`.
 - `backend/internal/campaign`: stores campaigns, lets the model write the text, allows one correction, and approves. An approval is one transaction; do not query through the pool inside it.
-- `backend/internal/delivery`: the send worker, the shared rate limit, and the provider client. Every request to the provider needs its own slot from `Limiter`, and every attempt for a message uses the same idempotency key.
+- `backend/internal/delivery`: the send worker, the shared rate limit, and the provider client. Every request to the provider needs its own slot from `Limiter`, and every attempt for a message uses the same idempotency key. Set the status `sending` before a request, and end a message that was `sending` only with the provider's answer or after `Void`; otherwise a cancellation is no longer certain.
 - `backend/internal/tracking`: delivery counts and metrics, read from the `messages` table only.
 - `backend/internal/mockprovider`: the provider's failures and counters.
 - `backend/internal/llm`: the `Client` interface, the Claude client, and the mock. Its output is untrusted. The instructions are in `prompts/`, and the app and the eval build their prompts with the same code. After a change to prompts or schemas, update the eval cases if needed and measure again.
