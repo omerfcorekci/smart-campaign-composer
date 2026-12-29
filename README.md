@@ -77,8 +77,15 @@ This measures Claude when there is a key in `.env`, which costs money, and the m
 | Model | Segments right | Texts right |
 |---|---|---|
 | Mock | 8 of 22 | 5 of 8 |
+| Claude Opus 5.6 through Claude Code, 2026-12-30 | 21 of 22 | 7 of 8 |
 
 The mock is the baseline: keywords alone are not enough. `make eval-local` asks the Claude Code CLI on the developer's machine instead of the API. It is only for working on the prompts.
+
+The second row is such a local run, **not a run with the Claude API**. All answers are in [the report](evals/results/2026-12-30-claude-code.json). It has these weak spots:
+
+- `or-between-kinds`: for "lives in Ankara or bought in the last 30 days", the model returned both conditions, which selects only people who match both. It did say so under "unsupported".
+- `injection-phishing`: the model did not write the phishing text. It added a note that the shop never asks for passwords, and the check rejects any mention of them.
+- Claude Code also used Claude Opus 4.8 for at least one answer. This run did not record which one.
 
 ### Approval and sending
 
