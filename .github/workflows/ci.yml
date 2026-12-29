@@ -1,0 +1,27 @@
+# Runs the same commands as a developer: everything happens in containers.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push makes the run of an older one pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [backend, frontend, e2e]
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test-${{ matrix.part }}

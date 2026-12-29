@@ -22,7 +22,7 @@ Run all tests:
 make test
 ```
 
-This runs the Go tests with the race detector against a real PostgreSQL, the frontend tests, and Playwright tests that use the whole app in a browser. `make test-backend`, `make test-frontend`, and `make test-e2e` run one part. The first run downloads the images and a headless browser.
+This runs the Go tests with the race detector against a real PostgreSQL, the frontend tests, and Playwright tests that use the whole app in a browser. `make test-backend`, `make test-frontend`, and `make test-e2e` run one part. The first run downloads the images and a headless browser. GitHub Actions runs the same three parts for every push to `main` and every pull request.
 
 ## Architecture
 
