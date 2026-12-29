@@ -1,24 +1,12 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { type FormEvent, useState } from 'react'
-import { AudienceResult } from './AudienceResult'
-import { ContentEditor } from './ContentEditor'
-import { fetchReadiness, previewAudience, type Segment } from './api'
-import { Button } from './components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
-import { Textarea } from './components/ui/textarea'
-
-const MAX_BRIEF_LENGTH = 2000
-
-const SAMPLE_BRIEF =
-  "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun."
+import { useQuery } from '@tanstack/react-query'
+import { fetchReadiness } from './api'
+import { CampaignsPage } from './CampaignsPage'
+import { ComposePage } from './ComposePage'
+import { useHash } from './useHash'
 
 export function App() {
-  const [brief, setBrief] = useState('')
-  const [selected, setSelected] = useState<Segment>()
-  const audience = useMutation({
-    mutationFn: previewAudience,
-    onSuccess: (segments) => setSelected(segments[0]),
-  })
+  const hash = useHash()
+  const onCampaigns = hash.startsWith('#/campaigns')
   const readiness = useQuery({
     queryKey: ['readiness'],
     queryFn: fetchReadiness,
@@ -26,19 +14,19 @@ export function App() {
   })
   const backendDown = readiness.isError || readiness.data === false
 
-  function changeBrief(text: string) {
-    setBrief(text)
-    audience.reset() // The old audience does not belong to the new text.
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    audience.mutate(brief)
-  }
-
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-10">
-      <h1 className="text-2xl font-semibold">Smart Campaign Composer</h1>
+      <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <h1 className="text-2xl font-semibold">Smart Campaign Composer</h1>
+        <nav className="flex gap-4 text-sm">
+          <NavLink href="#/" active={!onCampaigns}>
+            New campaign
+          </NavLink>
+          <NavLink href="#/campaigns" active={onCampaigns}>
+            Sent campaigns
+          </NavLink>
+        </nav>
+      </header>
 
       {backendDown && (
         <p role="status" className="text-sm text-destructive">
@@ -46,50 +34,23 @@ export function App() {
         </p>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <label htmlFor="brief">Campaign brief</label>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit} className="space-y-3">
-            <Textarea
-              id="brief"
-              value={brief}
-              onChange={(event) => changeBrief(event.target.value)}
-              maxLength={MAX_BRIEF_LENGTH}
-              placeholder={SAMPLE_BRIEF}
-              className="min-h-28"
-              lang="tr"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" disabled={brief.trim() === '' || audience.isPending}>
-                {audience.isPending ? 'Finding audience…' : 'Find audience'}
-              </Button>
-              <Button type="button" variant="ghost" onClick={() => changeBrief(SAMPLE_BRIEF)}>
-                Use the sample brief
-              </Button>
-              <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                {brief.length} / {MAX_BRIEF_LENGTH}
-              </span>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      {audience.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {audience.error.message}
-        </p>
-      )}
-      {audience.data && selected && (
-        <>
-          <AudienceResult segments={audience.data} selected={selected} onSelect={setSelected} />
-          {/* Another segment is another campaign, so the editor starts over. */}
-          <ContentEditor key={selected.name} brief={brief} segment={selected} />
-        </>
-      )}
+      {/* Stays in place while hidden, so looking at a campaign loses no draft. */}
+      <div hidden={onCampaigns}>
+        <ComposePage />
+      </div>
+      {onCampaigns && <CampaignsPage selectedId={Number(hash.split('/')[2]) || undefined} />}
     </main>
+  )
+}
+
+function NavLink({ href, active, children }: { href: string; active: boolean; children: string }) {
+  return (
+    <a
+      href={href}
+      aria-current={active ? 'page' : undefined}
+      className="text-muted-foreground underline-offset-4 hover:underline aria-[current]:font-medium aria-[current]:text-foreground"
+    >
+      {children}
+    </a>
   )
 }

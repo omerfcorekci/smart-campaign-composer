@@ -84,6 +84,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      <<: *readiness
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
 
 volumes:
   postgres-data:

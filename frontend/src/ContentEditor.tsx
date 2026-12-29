@@ -1,6 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { MessagePreview } from './MessagePreview'
 import {
   ApiError,
   approveCampaign,
@@ -18,7 +17,9 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from './componen
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 import { Textarea } from './components/ui/textarea'
+import { DeliveryProgress } from './DeliveryProgress'
 import { longestLength } from './longestLength'
+import { MessagePreview } from './MessagePreview'
 
 const EMPTY: Content = { sms: '', email_subject: '', email_body: '' }
 
@@ -167,6 +168,7 @@ export function ContentEditor({ brief, segment }: { brief: string; segment: Segm
             Approved. {approve.data.sms} SMS and {approve.data.email} emails are queued.
           </p>
         )}
+        {approve.data && campaign && <DeliveryProgress campaignId={campaign.id} />}
       </CardContent>
     </Card>
   )

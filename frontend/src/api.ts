@@ -74,6 +74,19 @@ export async function approveCampaign(id: number, seen: Content): Promise<Approv
   return response.json()
 }
 
+export type ChannelCounts = { pending: number; sent: number; failed: number; skipped: number }
+export type DeliveryStatus = { sms: ChannelCounts; email: ChannelCounts }
+
+export const isFinished = (status: DeliveryStatus) => status.sms.pending === 0 && status.email.pending === 0
+
+export type ApprovedCampaign = { id: number; brief: string; approved_at: string; status: DeliveryStatus }
+
+export async function listCampaigns(): Promise<ApprovedCampaign[]> {
+  const response = await send('GET', '/api/campaigns')
+  const body: { campaigns: ApprovedCampaign[] } = await response.json()
+  return body.campaigns
+}
+
 /**
  * Lets the model write the text and yields it while it grows. The last event is
  * "done" or "rejected"; anything else ends in an ApiError.

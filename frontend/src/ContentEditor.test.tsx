@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Content, Segment } from './api'
 import { ContentEditor } from './ContentEditor'
+import { FakeEventSource } from './fakeEventSource'
 
 const segment: Segment = {
   name: 'main',
@@ -147,7 +148,8 @@ test('stops the model when the editor is closed', async () => {
   expect(editor.signal()!.aborted).toBe(true)
 })
 
-test('approves exactly the saved text and then locks it', async () => {
+test('approves exactly the saved text, locks it, and follows the delivery', async () => {
+  FakeEventSource.install()
   const editor = renderEditor({ approve: () => Response.json({ sms: 12, email: 15 }) })
   await editor.write()
   editor.push(sse('done', text))
@@ -167,6 +169,7 @@ test('approves exactly the saved text and then locks it', async () => {
   expect(JSON.parse(init.body as string)).toEqual(text)
   expect(field('SMS').readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
+  expect(FakeEventSource.last.url).toBe('/api/campaigns/7/events')
 })
 
 test('cannot approve an unsaved edit', async () => {
